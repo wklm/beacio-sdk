@@ -5,10 +5,12 @@ on:
     branches: [main]
     paths:
       - 'examples/led-continuity/**'
+      - 'examples/tap-to-record/**'
       - '.github/workflows/led-continuity-pages.yml'
   pull_request:
     paths:
       - 'examples/led-continuity/**'
+      - 'examples/tap-to-record/**'
       - '.github/workflows/led-continuity-pages.yml'
   workflow_dispatch:
 
@@ -31,6 +33,17 @@ jobs:
           node-version: '24'
           cache: npm
           cache-dependency-path: examples/led-continuity/test/package-lock.json
+      # Tap to record: no packages to install.
+      - run: node --check device.js
+        working-directory: examples/tap-to-record
+      - run: node --check voice-decoder.js
+        working-directory: examples/tap-to-record
+      - run: node --check record.js
+        working-directory: examples/tap-to-record
+      - run: node --check app.js
+        working-directory: examples/tap-to-record
+      - run: node --test
+        working-directory: examples/tap-to-record
       - run: npm ci
       - run: node --check ../app.js
       - run: node --check ../blink.js
@@ -56,8 +69,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # Publish only the page: no README, test, emulator or lockfiles.
+      # Publish only the pages: no README, test, emulator or lockfiles. Tap to record is served at /tap-to-record/.
       - run: mkdir _site && cp examples/led-continuity/index.html examples/led-continuity/app.js examples/led-continuity/blink.js _site/
+      - run: mkdir _site/tap-to-record && cp examples/tap-to-record/index.html examples/tap-to-record/device.js examples/tap-to-record/voice-decoder.js examples/tap-to-record/record.js examples/tap-to-record/app.js _site/tap-to-record/
       - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
