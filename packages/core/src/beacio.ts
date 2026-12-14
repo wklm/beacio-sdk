@@ -20,13 +20,18 @@ import type {
   BeacioPeripheralSendResult,
 } from './types';
 import { DEFAULT_BEACIO_OPTIONS } from './types';
+import type {
+  BackgroundProgram,
+  BackgroundProgramReply,
+  BeacioBackgroundPrograms,
+} from './background-program';
 
 type RuntimeBluetooth = Bluetooth & {
-  backgroundSync?: BeacioBackgroundSync;
+  backgroundSync?: BeacioBackgroundSync & BeacioBackgroundPrograms;
   peripheral?: BeacioPeripheral;
 };
 
-class UnsupportedBackgroundSync implements BeacioBackgroundSync {
+class UnsupportedBackgroundSync implements BeacioBackgroundSync, BeacioBackgroundPrograms {
   private readonly errorFactory: () => BeacioError;
 
   constructor(errorFactory: () => BeacioError) {
@@ -45,6 +50,10 @@ class UnsupportedBackgroundSync implements BeacioBackgroundSync {
     this.unsupported();
   }
 
+  declareProgram(_program: BackgroundProgram): Promise<BackgroundProgramReply> {
+    this.unsupported();
+  }
+
   registerCharacteristicNotifications(_options: CharacteristicNotificationOptions): Promise<BackgroundRegistration> {
     this.unsupported();
   }
@@ -53,7 +62,7 @@ class UnsupportedBackgroundSync implements BeacioBackgroundSync {
     this.unsupported();
   }
 
-  getRegistrations(): Promise<BackgroundRegistration[]> {
+  getRegistrations(): Promise<Array<BackgroundRegistration>> {
     this.unsupported();
   }
 
@@ -77,7 +86,7 @@ class UnsupportedBackgroundSync implements BeacioBackgroundSync {
     return this.registerBeaconScanning(options);
   }
 
-  list(): Promise<BackgroundRegistration[]> {
+  list(): Promise<Array<BackgroundRegistration>> {
     return this.getRegistrations();
   }
 
@@ -147,7 +156,7 @@ export class Beacio {
   private bluetooth: Bluetooth | null;
   private readonly runtimeBluetooth: RuntimeBluetooth | null;
   private readonly unsupportedFeatureErrorFactory: () => BeacioError;
-  private readonly unsupportedBackgroundSync: BeacioBackgroundSync;
+  private readonly unsupportedBackgroundSync: BeacioBackgroundSync & BeacioBackgroundPrograms;
   private readonly unsupportedPeripheral: BeacioPeripheral;
   private readonly devices = new Map<string, BeacioDevice>();
   /**
@@ -169,7 +178,7 @@ export class Beacio {
       this.registerServices(options.defaultOptionalServices);
     }
     this.bluetooth = this.platform !== 'unsupported' ? getBluetoothAPI() : null;
-    this.runtimeBluetooth = this.bluetooth as RuntimeBluetooth | null;
+    this.runtimeBluetooth = this.bluetooth;
     this.isSupported = this.bluetooth !== null;
     this.unsupportedFeatureErrorFactory = () => {
       if (this.platform === 'unsupported') {
@@ -194,7 +203,7 @@ export class Beacio {
    *
    * @see {@link BeacioBackgroundSync}
    */
-  get backgroundSync(): BeacioBackgroundSync {
+  get backgroundSync(): BeacioBackgroundSync & BeacioBackgroundPrograms {
     return this.runtimeBluetooth?.backgroundSync ?? this.unsupportedBackgroundSync;
   }
 
@@ -259,15 +268,15 @@ export class Beacio {
    * @see {@link resolveUUID}
    */
   async requestDevice(options?: RequestDeviceOptions): Promise<BeacioDevice> {
-    if (!this.bluetooth) throw new BeacioError('BLUETOOTH_UNAVAILABLE');
+    if (!this.bluetooth) {throw new BeacioError('BLUETOOTH_UNAVAILABLE');}
 
     try {
       const device = await this.bluetooth.requestDevice(
         (this.normalizeRequestDeviceOptions(options) ?? { acceptAllDevices: true }) as Parameters<Bluetooth['requestDevice']>[0],
       );
       return this.wrapDevice(device);
-    } catch (e) {
-      throw BeacioError.from(e, 'DEVICE_NOT_FOUND');
+    } catch (error) {
+      throw BeacioError.from(error, 'DEVICE_NOT_FOUND');
     }
   }
 
@@ -294,17 +303,19 @@ export class Beacio {
    * @example
    * ```typescript
    * import { Beacio } from '@beacio/core'
-   * import { deriveOptionalServices, HeartRateProfile, NordicUARTProfile } from '@beacio/core/profiles'
+   *
+   * // Your vendor's service UUIDs, declared once for every device family.
+   * const YOUR_BRAND_SERVICES = ['0000aaaa-0000-1000-8000-00805f9b34fb', 'heart_rate']
    *
    * const ble = new Beacio()
-   * ble.registerServices(deriveOptionalServices(HeartRateProfile, NordicUARTProfile)) // declare every family once
+   * ble.registerServices(YOUR_BRAND_SERVICES)
    * // ...every requestDevice() now carries the bundle as optionalServices.
    * ```
    *
    * @see {@link requestDevice}
    * @see {@link BeacioOptions.defaultOptionalServices}
    */
-  registerServices(uuids: string[]): void {
+  registerServices(uuids: Array<string>): void {
     for (const uuid of uuids) {
       this.registeredOptionalServices.add(resolveUUID(uuid));
     }
@@ -318,11 +329,11 @@ export class Beacio {
    * @returns Array of previously paired {@link BeacioDevice} instances, or empty if unsupported.
    * @throws {BeacioError} `BLUETOOTH_UNAVAILABLE` -- no Bluetooth API available
    */
-  async getDevices(): Promise<BeacioDevice[]> {
-    if (!this.bluetooth) throw new BeacioError('BLUETOOTH_UNAVAILABLE');
+  async getDevices(): Promise<Array<BeacioDevice>> {
+    if (!this.bluetooth) {throw new BeacioError('BLUETOOTH_UNAVAILABLE');}
 
     const bluetoothWithGetDevices = this.bluetooth as Bluetooth & {
-      getDevices?: () => Promise<BluetoothDevice[]>;
+      getDevices?: () => Promise<Array<BluetoothDevice>>;
     };
 
     if (typeof bluetoothWithGetDevices.getDevices !== 'function') {
@@ -344,7 +355,7 @@ export class Beacio {
    * @returns `true` if Bluetooth is available and can be used for device discovery.
    */
   async getAvailability(): Promise<boolean> {
-    if (!this.bluetooth) return false;
+    if (!this.bluetooth) {return false;}
     try {
       return await this.bluetooth.getAvailability();
     } catch {
@@ -391,8 +402,8 @@ export class Beacio {
       return effectiveOptionalServices ? { optionalServices: effectiveOptionalServices } : undefined;
     }
 
-    const normalizeServices = (services?: string[]): string[] | undefined => {
-      if (!services) return undefined;
+    const normalizeServices = (services?: Array<string>): Array<string> | undefined => {
+      if (!services) {return undefined;}
       return services.map((service) => resolveUUID(service));
     };
 
@@ -437,7 +448,7 @@ export class Beacio {
    * empty, so the caller can omit the key and keep an empty registry a no-op.
    * This NEVER touches filters or the picker — it only assembles the access list.
    */
-  private mergeOptionalServices(callerServices?: string[]): string[] | undefined {
+  private mergeOptionalServices(callerServices?: Array<string>): Array<string> | undefined {
     if (!callerServices && this.registeredOptionalServices.size === 0) {
       return undefined;
     }
@@ -454,7 +465,7 @@ export class Beacio {
   private normalizeMaxConnections(maxConnections: number): number | null {
     // Sentinel: 0 = unlimited (represented as null internally). Any other value
     // must be a positive integer; negatives / fractions / NaN are rejected.
-    if (maxConnections === 0) return null;
+    if (maxConnections === 0) {return null;}
     if (!Number.isInteger(maxConnections) || maxConnections < 0) {
       throw new BeacioError(
         'INVALID_PARAMETER',
@@ -479,10 +490,10 @@ export class Beacio {
   }
 
   private assertConnectionCapacity(nextDevice: BeacioDevice): void {
-    if (this.maxConnections === null) return;
+    if (this.maxConnections === null) {return;}
 
     this.devices.set(nextDevice.id, nextDevice);
-    if (nextDevice.connected) return;
+    if (nextDevice.connected) {return;}
 
     const connectedCount = [...this.devices.values()].filter((device) => device.connected).length;
     if (connectedCount >= this.maxConnections) {

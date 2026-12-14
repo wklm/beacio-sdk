@@ -1,10 +1,11 @@
-import { autoDetectMode, type ParsedFlags, type ServerMode } from './modes.js';
+import { autoDetectMode } from './modes.js';
+import type { ParsedFlags, ServerMode } from './modes.js';
 
-export function parseFlags(argv: string[] = process.argv): ParsedFlags {
+export function parseFlags(argv: Array<string> = process.argv): ParsedFlags {
   let mode: ServerMode | null = null;
   let readOnly = false;
   let localOnly = false;
-  const experimentalTools: string[] = [];
+  const experimentalTools: Array<string> = [];
 
   const args = argv.slice(2);
 

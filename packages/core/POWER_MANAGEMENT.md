@@ -112,3 +112,9 @@ document.addEventListener('visibilitychange', () => {
 ```
 
 This is intentionally conservative. Some apps may keep a connection alive across short navigations, but the default should favor shorter sessions until you have measured user benefit.
+
+### Reconnecting when the page is visible again
+
+If you keep the connection while the page is hidden, let the SDK repair it on return with `device.connect({ autoReconnect: true })` (off unless you pass it). When the page becomes visible again, a backoff wait of the reconnect loop ends and it tries at once; if that fails, it backs off from `initialDelayMs` again. After a reconnect, subscriptions registered with `autoRecover` (the default) are re-armed. On iOS Safari, a link that drops while the page is suspended is reported when the page is visible again. The `@beacio/core/auto` supervisor of the raw `navigator.bluetooth` runs the same loop.
+
+While the page stays hidden, attempts keep their backoff schedule. Cap them with `maxAttempts` if a hidden page should not keep the radio busy, and call `device.disconnect()` to stop the loop at once. A loop that used up `maxAttempts` has ended, and the page's return does not start it again: the error listener (`addErrorListener`) gets the failure, and the page calls `device.connect()` itself if it wants another try. A refusal also ends the loop, and the page's return does not restart it: an attempt refused with `PERMISSION_DENIED` (Web Bluetooth's `SecurityError`; on beacio, after the user tapped Stop in the beacio app) stops at once, the error listener gets that error, and the page calls `device.connect()` from a click or tap handler to reconnect.

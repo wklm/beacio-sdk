@@ -2,20 +2,28 @@
  * Framework auto-detection for Beacio CLI
  */
 
-import * as fs from 'fs';
-import * as path from 'path';
+import { existsSync, lstatSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 
-export type Framework =
-  | 'nextjs-app'
-  | 'nextjs-pages'
-  | 'react-vite'
-  | 'react-cra'
-  | 'vue'
-  | 'nuxt'
-  | 'sveltekit'
-  | 'angular'
-  | 'html'
-  | 'generic';
+/** Every framework `beacio init` knows; the `Framework` type is derived from this list. */
+export const FRAMEWORKS = [
+  'nextjs-app',
+  'nextjs-pages',
+  'react-vite',
+  'react-cra',
+  'vue',
+  'nuxt',
+  'sveltekit',
+  'angular',
+  'html',
+  'generic',
+] as const;
+
+export type Framework = (typeof FRAMEWORKS)[number];
+
+export function isFramework(value: string): value is Framework {
+  return (FRAMEWORKS as ReadonlyArray<string>).includes(value);
+}
 
 interface DetectionResult {
   framework: Framework;
@@ -30,33 +38,32 @@ interface PackageJson {
 }
 
 function readPackageJson(projectPath: string): PackageJson | null {
-  const pkgPath = path.join(projectPath, 'package.json');
-  if (!fs.existsSync(pkgPath)) return null;
-  return JSON.parse(fs.readFileSync(pkgPath, 'utf-8'));
+  const pkgPath = join(projectPath, 'package.json');
+  if (!existsSync(pkgPath) || !lstatSync(pkgPath).isFile()) {return null;}
+  return JSON.parse(readFileSync(pkgPath, 'utf8')) as PackageJson;
 }
 
 function detectPackageManager(projectPath: string): 'npm' | 'yarn' | 'pnpm' | 'bun' {
-  if (fs.existsSync(path.join(projectPath, 'bun.lockb'))) return 'bun';
-  if (fs.existsSync(path.join(projectPath, 'pnpm-lock.yaml'))) return 'pnpm';
-  if (fs.existsSync(path.join(projectPath, 'yarn.lock'))) return 'yarn';
+  if (existsSync(join(projectPath, 'bun.lockb'))) {return 'bun';}
+  if (existsSync(join(projectPath, 'pnpm-lock.yaml'))) {return 'pnpm';}
+  if (existsSync(join(projectPath, 'yarn.lock'))) {return 'yarn';}
   return 'npm';
 }
 
-function findFile(projectPath: string, candidates: string[]): string | null {
+function findFile(projectPath: string, candidates: Array<string>): string | null {
   for (const candidate of candidates) {
-    const fullPath = path.join(projectPath, candidate);
-    if (fs.existsSync(fullPath)) return candidate;
+    const fullPath = join(projectPath, candidate);
+    if (existsSync(fullPath)) {return candidate;}
   }
   return null;
 }
 
+// Share the static entry order with the CLI's read-only source check.
+export const HTML_ENTRY_CANDIDATES = ['index.html', 'public/index.html', 'app/index.html', 'src/index.html'];
+
 export function detectFramework(projectPath: string): DetectionResult {
   const pkg = readPackageJson(projectPath);
   const packageManager = detectPackageManager(projectPath);
-
-  // Static-HTML entry candidates. Covers a vendored-jQuery app served from the repo
-  // root, a public/ dir, or an app/ dir.
-  const HTML_ENTRY_CANDIDATES = ['index.html', 'public/index.html', 'app/index.html', 'src/index.html'];
 
   if (!pkg) {
     // Check for plain HTML
@@ -160,7 +167,7 @@ export function detectFramework(projectPath: string): DetectionResult {
 
   // Plain HTML — including a vendored-library (e.g. jQuery) static app that carries a
   // package.json with NO framework dependency. Its entry HTML may live at the repo root,
-  // under public/, or under app/.
+  // under public/, or under app/ (a static-HTML site layout). REQ-SDK-04 AC#2.
   const htmlFile = findFile(projectPath, HTML_ENTRY_CANDIDATES);
   if (htmlFile) {
     return { framework: 'html', entryFile: htmlFile, packageManager };

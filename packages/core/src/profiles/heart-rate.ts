@@ -9,7 +9,7 @@ import { BaseProfile } from './base';
  * `Beacio.registerServices`, or via {@link deriveOptionalServices} given
  * {@link HeartRateProfile}.
  */
-export const HEART_RATE_SERVICES: readonly string[] = [resolveUUID('heart_rate')];
+export const HEART_RATE_SERVICES: ReadonlyArray<string> = [resolveUUID('heart_rate')];
 
 /**
  * Parsed heart rate measurement data from the Heart Rate Measurement
@@ -26,7 +26,7 @@ export interface HeartRateData {
   /** Cumulative energy expended in kilojoules since the last reset. `null` if not present in this measurement. */
   energyExpended: number | null;
   /** RR-interval values in seconds (1/1024 s resolution). Empty array if not present in this measurement. */
-  rrIntervals: number[];
+  rrIntervals: Array<number>;
 }
 
 /**
@@ -132,7 +132,7 @@ export function parseHeartRate(dv: DataView): HeartRateData {
   }
 
   // Bit 4: RR-Interval present
-  const rrIntervals: number[] = [];
+  const rrIntervals: Array<number> = [];
   if (flags & 0x10) {
     // Consume only complete 2-byte RR pairs; a stray trailing byte (malformed
     // frame) is dropped rather than triggering an out-of-bounds read.

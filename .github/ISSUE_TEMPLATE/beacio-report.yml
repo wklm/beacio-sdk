@@ -1,0 +1,48 @@
+name: beacio BLE problem
+description: Report a Bluetooth LE web app problem with a short, redacted draft.
+title: beacio BLE problem
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This issue will be public. Preview locally before sharing. Omit private URLs, device names, identifiers, readings, payloads, user input, credentials, logs and exception text.
+
+        Check the title and every field before submitting. Use `unknown` for missing facts.
+  - type: input
+    id: docs_url
+    attributes:
+      label: Docs URL
+      description: Public beacio documentation only. Remove queries and fragments.
+  - type: input
+    id: beacio_version
+    attributes:
+      label: beacio version
+      placeholder: "2.2.4"
+  - type: input
+    id: browser
+    attributes:
+      label: Browser and version
+      placeholder: Safari 26.1
+  - type: input
+    id: os
+    attributes:
+      label: OS and version
+      placeholder: iOS 26.1
+  - type: input
+    id: stage
+    attributes:
+      label: Stage
+      description: Which step failed? Use a short label such as connect, background or peripheral.
+    validations:
+      required: true
+  - type: input
+    id: error_code
+    attributes:
+      label: Error code
+      description: Stable SDK code only. Omit exception text.
+      placeholder: CONNECTION_TIMEOUT
+  - type: input
+    id: next_action
+    attributes:
+      label: Next action
+      placeholder: check-permissions

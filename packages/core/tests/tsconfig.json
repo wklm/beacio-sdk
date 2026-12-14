@@ -1,11 +1,27 @@
 {
-  "extends": "../../tsconfig.base.json",
+  "extends": "../tsconfig.json",
   "compilerOptions": {
-    "types": ["web-bluetooth", "node", "jest"],
+    "rootDir": "..",
+    "paths": {
+      "@beacio/core": ["../src/index.ts"],
+      "@beacio/core/profiles": ["../src/profiles/index.ts"]
+    },
+    "types": [
+      "web-bluetooth",
+      "node",
+      "vitest/globals"
+    ],
     "noEmit": true,
     "declaration": false,
     "declarationMap": false,
     "sourceMap": false
   },
-  "include": ["../src/**/*", "./**/*"]
+  "include": [
+    "../src/**/*",
+    "./**/*"
+  ],
+  "exclude": [
+    "../node_modules",
+    "../dist"
+  ]
 }

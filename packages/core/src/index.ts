@@ -2,9 +2,16 @@ export { Beacio } from './beacio';
 export { BeacioDevice } from './device';
 export { chunkSize, clampChunkSize } from './write-chunker';
 export type { ChunkSize } from './write-chunker';
-export { percent, clampPercent } from './units';
+export { writeInWindows } from './write-windows';
+export type {
+  WindowedWriteTarget,
+  WriteInWindowsOptions,
+  WriteInWindowsProgress,
+  WriteInWindowsResult,
+} from './write-windows';
+export { clampPercent } from './units';
 export type { Percentage } from './units';
-export { BeacioError, withRetry, DEFAULT_RETRY_OPTIONS } from './errors';
+export { BeacioError, DEFAULT_RETRY_OPTIONS, isAbortError } from './errors';
 export type { RetryOptions, BeacioErrorCode } from './errors';
 export { DEFAULT_BEACIO_OPTIONS } from './types';
 export {
@@ -20,40 +27,7 @@ export { detectPlatform, getBluetoothAPI } from './platform';
 export { SETUP_URL } from './urls';
 export { BEACIO_EVENTS } from './events';
 export type { BeacioEventName } from './events';
-export {
-  readUint8,
-  readUint16LE,
-  readUint16BE,
-  readInt16LE,
-  readUint32LE,
-  readFloat32LE,
-  readUtf8,
-  readBytes,
-} from './dataview-helpers';
-// Hardware-free mock/virtual Web Bluetooth surface (folded in from the former
-// @beacio/testing package, B10-t). Powers the "playground" first-run in the
-// campaign narrative — a dev sees `requestDevice()` succeed in Chrome before
-// touching iOS. Also available on the `@beacio/core/testing` subpath.
-export {
-  MockBluetooth,
-  MockBleDevice,
-  MockGATTServer,
-  MockService,
-  MockCharacteristic,
-  MockDescriptor,
-  createMockBluetooth,
-  installMockBluetooth,
-  BLE_UUIDS,
-  devices as mockDevices,
-} from './testing';
-export type {
-  MockBluetoothOptions,
-  MockAdvertisementOptions,
-  MockDeviceOptions,
-  MockServiceConfig,
-  MockCharacteristicConfig,
-  MockDescriptorConfig,
-} from './testing';
+export { readUint8, readUint16LE } from './dataview-helpers';
 export type {
   ActiveSubscription,
   AutoReconnectOptions,
@@ -109,6 +83,25 @@ export type {
   WriteLargeResult,
   WriteLimits,
 } from './types';
+export type {
+  BackgroundProgram,
+  BackgroundProgramCycle,
+  BackgroundProgramReply,
+  BackgroundProgramSplitTimer,
+  BackgroundProgramStop,
+  BackgroundProgramTimer,
+  BackgroundProgramUniformTimer,
+  BackgroundProgramWindowOnlyTimer,
+  BeacioBackgroundPrograms,
+} from './background-program';
+export type {
+  BackgroundRuleInit,
+  BackgroundRuleSendInit,
+  BackgroundRuleSetupInit,
+  BackgroundRuleStatus,
+  BackgroundRuleStopInit,
+  BackgroundRuleWhenInit,
+} from './background-rule';
 
 // Typed device profiles. Also available on the tree-shake-friendly
 // `@beacio/core/profiles` subpath (and per-profile subpaths) — re-exported here

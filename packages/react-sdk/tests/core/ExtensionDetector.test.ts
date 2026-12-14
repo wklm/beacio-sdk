@@ -1,9 +1,10 @@
+import type { MockInstance } from 'vitest';
 import { ExtensionDetector } from '../../src/core/ExtensionDetector';
 
 describe('ExtensionDetector', () => {
   let detector: ExtensionDetector;
-  let addEventListenerSpy: jest.SpyInstance;
-  let removeEventListenerSpy: jest.SpyInstance;
+  let addEventListenerSpy: MockInstance;
+  let removeEventListenerSpy: MockInstance;
 
   beforeEach(() => {
     detector = new ExtensionDetector();
@@ -29,17 +30,17 @@ describe('ExtensionDetector', () => {
     delete document.documentElement.dataset.beacioInstalled;
 
     // Setup spies
-    addEventListenerSpy = jest.spyOn(window, 'addEventListener');
-    removeEventListenerSpy = jest.spyOn(window, 'removeEventListener');
+    addEventListenerSpy = vi.spyOn(window, 'addEventListener');
+    removeEventListenerSpy = vi.spyOn(window, 'removeEventListener');
 
     // Reset timers
-    jest.useFakeTimers();
+    vi.useFakeTimers();
   });
 
   afterEach(() => {
-    jest.clearAllMocks();
-    jest.clearAllTimers();
-    jest.useRealTimers();
+    vi.clearAllMocks();
+    vi.clearAllTimers();
+    vi.useRealTimers();
     delete (global.window as { __beacio?: { status: string } }).__beacio;
     delete document.documentElement.dataset.beacioExtension;
     delete document.documentElement.dataset.beacioInstalled;
@@ -79,9 +80,9 @@ describe('ExtensionDetector', () => {
     });
 
     it('should return not-installed when no __beacio markers exist', () => {
-      // @ts-ignore
+      // @ts-expect-error: simulate a browser without navigator.bluetooth
       delete global.navigator.bluetooth;
-      // @ts-ignore
+      // @ts-expect-error: simulate a browser without the Beacio marker
       delete global.navigator.beacio;
 
       expect(detector.getInstallState()).toBe('not-installed');
@@ -121,7 +122,7 @@ describe('ExtensionDetector', () => {
     });
 
     it('should listen for extension ready event', async () => {
-      // @ts-ignore
+      // @ts-expect-error: simulate a browser without navigator.bluetooth
       delete global.navigator.bluetooth;
 
       const detectPromise = detector.detect();
@@ -144,13 +145,13 @@ describe('ExtensionDetector', () => {
     });
 
     it('should timeout after DETECTION_TIMEOUT', async () => {
-      // @ts-ignore
+      // @ts-expect-error: simulate a browser without navigator.bluetooth
       delete global.navigator.bluetooth;
 
       const detectPromise = detector.detect();
       
       // Fast-forward time by timeout duration
-      jest.advanceTimersByTime(3000);
+      vi.advanceTimersByTime(3000);
       
       const result = await detectPromise;
       expect(result).toBe(false);
@@ -158,13 +159,13 @@ describe('ExtensionDetector', () => {
     });
 
     it('should handle concurrent detection calls', async () => {
-      // @ts-ignore
+      // @ts-expect-error: simulate a browser without navigator.bluetooth
       delete global.navigator.bluetooth;
 
       const promise1 = detector.detect();
       const promise2 = detector.detect();
 
-      jest.advanceTimersByTime(3000);
+      vi.advanceTimersByTime(3000);
 
       const result1 = await promise1;
       const result2 = await promise2;
@@ -175,13 +176,13 @@ describe('ExtensionDetector', () => {
 
     it('should return false when markers remain unavailable through timeout', async () => {
       const detectPromise = detector.detect();
-      jest.advanceTimersByTime(3000);
+      vi.advanceTimersByTime(3000);
       const result = await detectPromise;
       expect(result).toBe(false);
     });
 
     it('should detect when __beacio marker becomes available during detection', async () => {
-      // @ts-ignore
+      // @ts-expect-error: simulate a browser without navigator.bluetooth
       delete global.navigator.bluetooth;
 
       const detectPromise = detector.detect();
@@ -190,7 +191,7 @@ describe('ExtensionDetector', () => {
       (global.window as { __beacio?: { status: string } }).__beacio = { status: 'installed' };
       
       // Timeout check re-reads the install state
-      jest.advanceTimersByTime(3000);
+      vi.advanceTimersByTime(3000);
       
       const result = await detectPromise;
       expect(result).toBe(true);
@@ -206,7 +207,7 @@ describe('ExtensionDetector', () => {
 
   describe('Edge cases', () => {
     it('should handle multiple rapid detections', async () => {
-      // @ts-ignore
+      // @ts-expect-error: simulate a browser without navigator.bluetooth
       delete global.navigator.bluetooth;
 
       const promises: Array<Promise<boolean>> = [];
@@ -214,7 +215,7 @@ describe('ExtensionDetector', () => {
         promises.push(detector.detect());
       }
 
-      jest.advanceTimersByTime(3000);
+      vi.advanceTimersByTime(3000);
       
       const results = await Promise.all(promises);
       results.forEach(result => expect(result).toBe(false));
@@ -224,29 +225,29 @@ describe('ExtensionDetector', () => {
     });
 
     it('should reset detection promise after completion', async () => {
-      // @ts-ignore
+      // @ts-expect-error: simulate a browser without navigator.bluetooth
       delete global.navigator.bluetooth;
 
       const detectPromise1 = detector.detect();
-      jest.advanceTimersByTime(3000);
+      vi.advanceTimersByTime(3000);
       await detectPromise1;
       
       // Second detection should start fresh
       const detectPromise2 = detector.detect();
       expect(addEventListenerSpy).toHaveBeenCalledTimes(2);
       
-      jest.advanceTimersByTime(3000);
+      vi.advanceTimersByTime(3000);
       await detectPromise2;
     });
 
     it('should handle event firing after timeout', async () => {
-      // @ts-ignore
+      // @ts-expect-error: simulate a browser without navigator.bluetooth
       delete global.navigator.bluetooth;
 
       const detectPromise = detector.detect();
       const handler = addEventListenerSpy.mock.calls[0][1];
       
-      jest.advanceTimersByTime(3000);
+      vi.advanceTimersByTime(3000);
       await detectPromise;
       
       // Event fires after timeout - should be ignored

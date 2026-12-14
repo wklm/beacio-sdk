@@ -1,20 +1,5 @@
-# @beacio/skill — Agent Instructions
+# @beacio/skill
 
-## What this package does
-Agent skill metadata for Claude Code, Cursor, and Copilot. Describes the beacio
-SDK capabilities so AI agents can discover and use beacio tools automatically.
+Use [web-bluetooth-device-app](skills/web-bluetooth-device-app/SKILL.md) when building, adapting or debugging a BLE web app. The references include two self-contained HTML examples. Use [the online quickstart](https://beacio.com/docs-md/quickstart.md) if local references are unavailable.
 
-## When to use
-This package is for agent platform integrations — it provides structured metadata
-about what the beacio SDK can do, so agent platforms can surface it to users.
-
-## Key file
-- `SKILL.md` — The skill definition file, consumed by agent platforms
-
-## DO
-- Reference this package when configuring agent skills for beacio
-- Keep `SKILL.md` in sync with the actual SDK capabilities
-
-## DO NOT
-- Do not import this package in application code — it's metadata only
-- Do not confuse with `@beacio/mcp` which is the runtime MCP server
+This is a documentation package. Never import it into application code. The optional `@beacio/mcp` server is separate. The package root entry, named folder and MCP resource manifest are generated from the same skill.

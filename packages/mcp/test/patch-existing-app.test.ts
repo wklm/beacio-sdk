@@ -1,193 +1,121 @@
 import { describe, expect, it } from 'vitest';
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
-import { dirname, join } from 'node:path';
-// Originally RED: the brownfield MCP action does not exist yet. This import is
-// the failing seam — `packages/mcp/src/tools/patch-existing-app.ts` and its
-// `runPatchExistingApp` export must be created. Until then the suite fails to
-// resolve the module, which is the intended RED signal for AC#1/#4/#6.
-import {
-  runPatchExistingApp,
-  patchExistingAppTool,
-  THIRD_PARTY_BROWSER_REPLACEMENT,
-  type PatchExistingAppOutput,
-} from '../src/tools/patch-existing-app.js';
-import { ALL_TOOLS } from '../src/tool-registry.js';
-import { CONNECT_GATE_ALERT, UNPATCHED_HTML, UNPATCHED_JS, writeUnpatchedApp } from './fixtures/brownfield-app.js';
+import { parse } from '@babel/parser';
+import excluded from '../src/data/excluded-services.json' with { type: 'json' };
+import { runPatchExistingApp } from '../src/tools/patch-existing-app.js';
+import { runVerifyIntegration } from '../src/tools/verify-integration.js';
 
-const PACKAGES_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
-const CANONICAL_SKILL = join(PACKAGES_DIR, 'skill', 'SKILL.md');
+const custom = 'b6ade327-be4c-42ad-a8c0-ff239ead4d18';
+const app = (options: string, service = JSON.stringify(custom)) => `
+async function choose() {
+  const d = await navigator.bluetooth.requestDevice(${options});
+  const g = await d.gatt.connect();
+  const s = await g.getPrimaryService(${service});
+  return s;
+}`;
 
-function read(p: string): string {
-  return readFileSync(p, 'utf8');
+function apply(source: string, js_path = 'main.js') {
+  const { files_to_edit } = runPatchExistingApp({ entry_js: source, js_path });
+  for (const edit of files_to_edit) {
+    expect(edit.path).toBe(js_path);
+    expect(source.slice(edit.start, edit.end)).toBe(edit.find);
+    source = source.slice(0, edit.start) + edit.insert + source.slice(edit.end);
+  }
+  expect(runPatchExistingApp({ entry_js: source, js_path }).files_to_edit).toEqual([]);
+  return source;
 }
 
-/** The canonical classic bootstrap snippet from the published skill — the ONE the AC#6 "no fourth variant" rule pins. */
-function canonicalBootstrapUrl(): string {
-  const text = read(CANONICAL_SKILL);
-  const m = text.match(/https:\/\/cdn\.beacio\.com\/@beacio\/core@[0-9.]+\/dist\/browser-auto\.global\.js/);
-  if (!m) throw new Error('canonical browser-auto.global.js snippet not found in SKILL.md');
-  return m[0];
-}
-
-/** Run the action against the synthetic UNPATCHED brownfield app. */
-function patchUnpatched(): PatchExistingAppOutput {
-  return runPatchExistingApp({
-    entry_html: UNPATCHED_HTML,
-    entry_js: UNPATCHED_JS,
-    html_path: 'index.html',
-    js_path: 'js/main.js',
-  });
-}
-
-describe('beacio_patch_existing_app — brownfield FileEdits (AC#1)', () => {
-  it('is registered in ALL_TOOLS as a consumer tool', () => {
-    const names = ALL_TOOLS.map((t) => t.name);
-    expect(names).toContain('beacio_patch_existing_app');
+describe('minimal code-aware grants', () => {
+  it('fills an empty grants array once', () => {
+    const source = app('{acceptAllDevices: true, optionalServices: []}');
+    expect(apply(source)).toContain(`optionalServices: ["${custom}"]`);
   });
 
-  it('exposes the tool definition with the canonical name', () => {
-    expect(patchExistingAppTool.name).toBe('beacio_patch_existing_app');
+  it('leaves a compatible custom service untouched with zero package or HTML edits', () => {
+    const source = app(`{filters: [{services: ['${custom}']}]}`);
+    const plan = runPatchExistingApp({ entry_html: '<html></html>', html_path: 'index.html', entry_js: source, js_path: 'src/peer.js' });
+    expect(plan.files_to_edit).toEqual([]);
+    expect(plan.findings).toEqual([]);
   });
 
-  it('emits a bootstrap edit positioned in <head> BEFORE the first navigator.bluetooth read', () => {
-    const out = patchUnpatched();
-    const bootstrap = out.files_to_edit.find(
-      (e) => e.path === 'index.html' && /beacio/i.test(e.insert) && /script/i.test(e.insert),
-    );
-    expect(bootstrap, 'a bootstrap edit for index.html').toBeTruthy();
-    // For a static HTML app the bootstrap must land in <head> (parse-time safe),
-    // NOT body-end — the app reads navigator.bluetooth synchronously in
-    // js/main.js, so a deferred/body-end insert would lose the gate race.
-    expect(bootstrap!.position).toBe('head');
+  it('preserves grants and comments when adding only the missing custom service', () => {
+    const source = app(`{filters: [{namePrefix: 'Test'}], optionalServices: ['battery_service', /* keep */]}`);
+    const after = apply(source);
+    expect(after).toContain(`optionalServices: ["${custom}", 'battery_service', /* keep */]`);
+    expect(after).toContain("namePrefix: 'Test'");
+    expect(runVerifyIntegration({ source: after }).status).toBe('static_only');
   });
 
-  it('reuses the canonical browser-auto.global.js bootstrap (no fourth variant) (AC#6)', () => {
-    const out = patchUnpatched();
-    const joined = out.files_to_edit.map((e) => e.insert).join('\n');
-    // The emitted bootstrap must reference the SAME canonical classic artifact the
-    // quickstart documents — a self-hosted vendored copy of it is acceptable, but
-    // its provenance string must be the canonical one, never a new literal.
-    expect(joined).toMatch(/browser-auto\.global\.js/);
-    expect(out.canonical_bootstrap_url).toBe(canonicalBootstrapUrl());
-  });
-
-  it('adds optionalServices into the iOS requestDevice() branch (AC#1b)', () => {
-    const out = patchUnpatched();
-    const jsEdit = out.files_to_edit.find((e) => e.path === 'js/main.js');
-    expect(jsEdit, 'an edit for js/main.js').toBeTruthy();
-    // The unpatched iOS branch is `if (isIOS()) { options.filters = filters;
-    // options.acceptAllDevices = false; }` with NO optionalServices. The edit must
-    // introduce optionalServices onto that iOS branch.
-    expect(jsEdit!.insert).toMatch(/optionalServices/);
-  });
-
-  it("swaps the active-path 'Bluefy / Web BLE browser' message for a beacio install/enable affordance (AC#1c)", () => {
-    const out = patchUnpatched();
-    const jsEdit = out.files_to_edit.find((e) => e.path === 'js/main.js');
-    expect(jsEdit, 'an edit for js/main.js').toBeTruthy();
-    // After applying the edit there must be NO active-path third-party-browser
-    // alert, and the replacement must route to beacio onboarding.
-    expect(jsEdit!.insert).not.toMatch(/alert\([^)]*Bluefy/);
-    expect(jsEdit!.insert).toMatch(/beacio/i);
-  });
-});
-
-describe('beacio_patch_existing_app — round-trip on a synthetic app (AC#4)', () => {
-  it('applies the emitted edits (bootstrap before main.js + iOS optionalServices) on a tmp app', () => {
-    const out = patchUnpatched();
-
-    // Write the unpatched app into os.tmpdir(), apply the emitted edits, and assert
-    // the load order + iOS optionalServices of the result.
-    const work = writeUnpatchedApp('brownfield-');
-    try {
-      // Apply every emitted edit to the app.
-      applyEdits(work, out);
-
-      const patchedHtml = read(join(work, 'index.html'));
-      const bootstrapIdx = patchedHtml.search(/beacio[\s\S]*?<script/i);
-      const mainIdx = patchedHtml.indexOf('js/main.js');
-      expect(bootstrapIdx).toBeGreaterThanOrEqual(0);
-      expect(mainIdx).toBeGreaterThanOrEqual(0);
-      // The crux of AC#4: bootstrap loads BEFORE main.js.
-      expect(bootstrapIdx).toBeLessThan(mainIdx);
-
-      const patchedJs = read(join(work, 'js', 'main.js'));
-      // iOS branch now carries optionalServices (the headline edit).
-      expect(patchedJs).toMatch(/isIOS\(\)[\s\S]{0,400}optionalServices/);
-      // No active-path third-party-browser alert survives.
-      expect(patchedJs).not.toMatch(/alert\([^)]*Bluefy/);
-    } finally {
-      rmSync(work, { recursive: true, force: true });
+  it('refuses excluded UUIDs in grants and service lookups, including aliases', () => {
+    expect(excluded).toContain('00001812-0000-1000-8000-00805f9b34fb');
+    for (const id of [...excluded.map(uuid => JSON.stringify(uuid)), '0x1812']) {
+      const source = app(`{filters: [{namePrefix: 'Test'}]}`, id);
+      expect(apply(source)).toBe(source);
+      expect(runVerifyIntegration({ source }).findings[0].code).toBe('blocked_service');
+      const granted = app(`{acceptAllDevices: true, optionalServices:[${id}]}`);
+      expect(runVerifyIntegration({ source: granted }).findings[0].code).toBe('blocked_service');
     }
   });
-});
 
-describe('beacio_patch_existing_app — generic iOS branch and connect-gate swap', () => {
-  const HTML = '<!DOCTYPE html>\n<html>\n<head><title>app</title></head>\n<body><script src="js/main.js"></script></body>\n</html>\n';
-  const patch = (js: string) =>
-    runPatchExistingApp({ entry_html: HTML, entry_js: js, html_path: 'index.html', js_path: 'js/main.js' });
-
-  it('adds optionalServices to an `if (isIOS()) { options.filters = … }` branch', () => {
-    const branch = 'if (isIOS()) { options.filters = filters; options.acceptAllDevices = false; }';
-    const out = patch(`function isIOS(){return /iPhone/.test(navigator.userAgent);}\nvar options = {};\n${branch}\n`);
-    const edit = out.files_to_edit.find((e) => e.op === 'replace' && e.find === branch);
-    expect(edit).toBeDefined();
-    expect(edit!.insert.startsWith('if (isIOS()) { options.filters = filters;')).toBe(true);
-    expect(edit!.insert).toMatch(/options\.optionalServices=\(options\.optionalServices\|\|\[\]\)\.concat\(/);
-    expect(edit!.insert.endsWith('}')).toBe(true);
+  it('reports a missing grant through an alias without changing its source', () => {
+    const source = 'const bt = navigator.bluetooth;' + app('{acceptAllDevices:true}').replace('navigator.bluetooth', 'bt');
+    expect(runVerifyIntegration({ source }).findings.map(f => f.code)).toEqual(['missing_grant']);
+    expect(apply(source)).toBe(source);
   });
 
-  it('swaps only the alert and keeps a guard in front of it', () => {
-    const alertCall = CONNECT_GATE_ALERT;
-    const out = patch(`if (bluetoothUnavailable()) ${alertCall}\n`);
-    const edit = out.files_to_edit.find((e) => e.op === 'replace' && e.insert === THIRD_PARTY_BROWSER_REPLACEMENT);
-    expect(edit).toBeDefined();
-    expect(edit!.find).toBe(alertCall);
+  it('leaves scripts with shadowed browser globals or shared options alone', () => {
+    const source = app("{filters:[{namePrefix:'Test'}]}").replace('choose()', 'choose(navigator)');
+    expect(apply(source)).toBe(source);
+    const shared = "const options = {filters:[{name:'Tag'}]};" + app('options');
+    expect(apply(shared)).toBe(shared);
+  });
+
+  it('preserves a third-party notice in a different flow', () => {
+    const unrelated = "function help(){if(!navigator.bluetooth) alert('Web BLE browser');}";
+    const before = unrelated + app("{acceptAllDevices:true}");
+    expect(apply(before).startsWith(unrelated)).toBe(true);
+  });
+
+  it('recognizes SIG aliases without adding redundant grants', () => {
+    const source = app("{filters: [{services: ['heart_rate']}]}", '0x180d');
+    expect(apply(source)).toBe(source);
+  });
+
+  it('changes executable inline script only, preserving templates, data blocks and script-looking comments', () => {
+    const code = app("{filters:[{name:'Tag'}]}");
+    const inert = `<!-- <script>${code}</script> --><script type="application/json">${code}</script><template><script>${code}</script></template>`;
+    const html = inert + '<script type="module">' + code + '</script>';
+    const after = apply(html, 'index.html');
+    expect(after.startsWith(inert)).toBe(true);
+    expect(after.split('optionalServices')).toHaveLength(2);
+  });
+
+  it('keeps comments, braces, regexes, strings and unrelated capability notices intact', () => {
+    const unchanged = `// } optionalServices
+      const str = "}";
+      const re = /}/;
+      if (!otherCapability) alert("For another use see Bluefy");`;
+    const js = app("{filters:[{name:'Tag'}]}").replace('const d', unchanged + 'const d');
+    const after = apply(js);
+    expect(after).toContain(unchanged);
+    expect(after).toContain('optionalServices');
+    expect(() => parse(after)).not.toThrow();
   });
 
   it.each([
-    'if (!isIOS())',
-    'if (!(isIOS()))',
-    'if (!/iPhone|iPad/.test(navigator.userAgent))',
-    "if (platform !== 'ios')",
-    "if ('ios' != platform)",
-  ])('leaves a negated iOS test alone: `%s { … }` is not the iOS branch', (header) => {
-    const branch = `${header} { options.filters = filters; options.acceptAllDevices = false; }`;
-    const out = patch(`var options = {};\n${branch}\nelse { options.filters = filters; }\n`);
-    expect(out.files_to_edit.filter((e) => e.op === 'replace')).toEqual([]);
+    app("{filters:[{name:'Tag'}]}", 'deviceSpecific.uuid'),
+    app('options'),
+    app("{filters:[{name:'Tag'}], ...options}"),
+    app("{filters:[{name:'Tag'}], optionalServices: existing}"),
+    app("{filters:[{name:'Tag'}]}").replace('g.getPrimaryService', 'other.getPrimaryService'),
+    app("{filters:[{name:'Tag'}]}") + '\nnavigator.bluetooth.requestDevice({acceptAllDevices:true})',
+    app("{acceptAllDevices:true, filters:[{name:'Tag'}]}"),
+    "const hint = 'navigator.bluetooth.requestDevice({})';",
+    'navigator.bluetooth.requestDevice({ ',
+  ])('refuses to infer or broaden an ambiguous grant %#', source => {
+    expect(runPatchExistingApp({ entry_js: source, js_path: 'app.ts' }).files_to_edit).toEqual([]);
+  });
+
+  it.each(['../outside.js', '/abs/main.js', 'src/../../outside.js', String.raw`C:\outside.js`])('refuses an unsafe path %s', js_path => {
+    expect(() => runPatchExistingApp({ entry_js: app('{acceptAllDevices:true}'), js_path })).toThrow();
   });
 });
-
-/**
- * Minimal edit applier used by the round-trip test. Mirrors the documented
- * FileEdit contract (op insert/replace/create with an anchor) closely enough to
- * exercise it; the production migrator owns the canonical implementation.
- */
-function applyEdits(root: string, out: PatchExistingAppOutput): void {
-  for (const edit of out.files_to_edit) {
-    const target = join(root, edit.path);
-    if (edit.op === 'create') {
-      writeFileEnsuring(target, edit.insert);
-      continue;
-    }
-    let content = read(target);
-    if (edit.op === 'replace' && edit.find) {
-      content = content.replace(edit.find, edit.insert);
-    } else if (edit.position === 'head') {
-      content = content.replace(/<head[^>]*>/i, (m) => `${m}\n${edit.insert}`);
-    } else if (edit.position === 'body-end') {
-      content = content.replace(/<\/body>/i, `${edit.insert}\n</body>`);
-    } else if (edit.anchor) {
-      content = content.replace(edit.anchor, (m) => `${m}\n${edit.insert}`);
-    } else {
-      content = `${edit.insert}\n${content}`;
-    }
-    writeFileEnsuring(target, content);
-  }
-}
-
-function writeFileEnsuring(target: string, content: string): void {
-  mkdirSync(dirname(target), { recursive: true });
-  writeFileSync(target, content);
-}

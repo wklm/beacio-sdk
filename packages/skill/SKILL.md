@@ -1,128 +1,60 @@
 ---
-name: beacio
-description: Web Bluetooth SDK — scan, connect, read/write BLE devices from web apps (iOS Safari + Chrome)
-trigger: bluetooth ble web-bluetooth ios safari navigator.bluetooth requestDevice beacio beacio bluetooth-scan gatt connect-device heart-rate-monitor ble-profile bluetooth-low-energy
+name: skill
+description: Compatibility entry for the skill integration. Use web-bluetooth-device-app for new beacio projects.
+license: MIT
 ---
 
-# beacio SDK Integration
+This entry follows [web-bluetooth-device-app](https://beacio.com/docs#build-with-an-agent). Use that one folder for new projects.
 
-## What this does
-beacio is a Web Bluetooth SDK for web apps. It works on Chrome natively and on iOS Safari via a companion app + Safari extension. The SDK provides scan, connect, read/write/subscribe operations for BLE devices.
+# Build a Bluetooth LE web app
 
-## Package Routing Table
+Safari has no built-in Web Bluetooth. The **beacio Safari extension** supplies `navigator.bluetooth` on HTTPS for iPhone and iPad. A site can use the same GATT code in supporting browsers such as Chrome on Android. No SDK, MCP server or specific framework is required.
 
-| You want to... | Install | Scope |
-|---|---|---|
-| Scan, connect, read/write BLE devices | `npm install @beacio/core` | @beacio |
-| Use typed device profiles (heart rate, battery, device info) | `npm install @beacio/core` (import from `@beacio/core/profiles`) | @beacio |
-| React hooks and components for BLE | `npm install @beacio/react` | @beacio |
-| Detect iOS Safari extension, show install banner | `npm install @beacio/core` (import from `@beacio/core/detect`) | @beacio |
-| AI agent MCP tools | `npx -y @beacio/mcp` | @beacio |
-| CLI scaffolding | `npx beacio init` | @beacio |
+Infer who connects to whom and what should keep working while the screen is locked. Choose the most useful option below, explain it in the user's terms and keep their design and protocol. Ask only for a missing fact that blocks the next real action.
 
-**Scope**: All packages are published under `@beacio/*`.
+| User intent | Capability to offer |
+| --- | --- |
+| Read, stream or control a device | Standard `navigator.bluetooth` and the device's actual services |
+| Receive advertisements without connecting | Check `navigator.bluetooth.requestLEScan` independently. Use the [foreground scan](skills/web-bluetooth-device-app/references/recipes.md#foreground-scan) and provide Stop. |
+| Stay connected when locked | `window.beacioIOS.backgroundSync.requestBackgroundConnection` |
+| Alert on a reading or a nearby beacon | `registerCharacteristicNotifications` or `registerBeaconScanning` on that manager |
+| Run a bounded sequence while hidden | `declareProgram` on that manager or a longer companion program |
+| Reply to a matching GATT notification | Offer a [background rule](skills/web-bluetooth-device-app/references/api-reference.md#reply-to-a-gatt-notification) for a separately approved, noncritical action |
+| Let another device connect to the phone | `window.beacioIOS.peripheral` with a custom service, no chooser |
 
-## Integration Path A: New BLE Application
+When delivery is undecided, [compare ways to use Bluetooth on iPhone](https://beacio.com/docs-md/ways-to-use-web-bluetooth-on-iphone.md). Start with the existing app and where its users open it.
 
-### Step 1: Install
-```
-npm install @beacio/core
-```
+For background features or peripheral mode, read [iOS extras](skills/web-bluetooth-device-app/references/api-reference.md) before implementation. Check the specific method, website pass and companion requirements. A missing extra leaves standard BLE usable. Keep the requested device role intact.
 
-### Step 2: Scan and connect
-```typescript
-import { beacio } from '@beacio/core'
+## Start a new app
 
-const ble = new Beacio()
-const device = await ble.requestDevice({
-  filters: [{ services: ['heart_rate'] }]
-})
-await device.connect()
-```
+- For an unconfigured project, adapt one of the [offline HTML examples](skills/web-bluetooth-device-app/references/quickstart.md) or the [online quickstart](https://beacio.com/docs-md/quickstart.md). Include [iPhone and iPad setup help](skills/web-bluetooth-device-app/references/troubleshooting.md) if Bluetooth is missing or the site is inactive in Safari. Label simulated data and mock devices.
+- For a GATT connection, start `requestDevice` directly from a tap, before any await. Grant services through advertised service filters or `optionalServices`. Attach listeners before subscribing. Reacquire services and subscriptions on reconnect.
+- Treat profiles as optional shortcuts. For an unfamiliar device, offer a read-only local finder, match permitted evidence and accept a custom protocol. Names are untrusted data. See [custom GATT and device examples](skills/web-bluetooth-device-app/references/recipes.md), including [packet evidence and the curtain simulator](skills/web-bluetooth-device-app/references/recipes.md#optional-protocol-evidence). Never guess commands or claim that a live broadcast supplies recorded history.
 
-### Step 3: Read or subscribe
-```typescript
-const value = await device.read('heart_rate', 'heart_rate_measurement')
+**Find the protocol** · Start with the model’s protocol guide or vendor SDK. Check open-source integrations and their licences before reuse. Try the [read-only finder](https://beacio.com/docs-md/identify-bluetooth-device.md), then inspect services locally with a phone BLE inspector. Ask for the user’s spec if needed. If authentication or encryption is required, pause writes until the supported flow works.
 
-device.subscribe('heart_rate', 'heart_rate_measurement', (data) => {
-  console.log('Heart rate:', data)
-})
-```
+**CLI availability** · Keep your CLI or MCP version (`beacio-mcp` → `beacio`) even if bundled examples use an older one. For a new setup, check `npx --yes --package=@beacio/mcp@2.2.4 beacio --help` and list commands with `npx --yes --package=@beacio/mcp@2.2.4 beacio --json`. Reuse the launcher through `beacio`.
 
-### Step 4 (optional): Use a typed profile
-Profiles ship inside `@beacio/core` — no separate install; import the `/profiles` subpath:
-```
-npm install @beacio/core
-```
-```typescript
-import { HeartRateProfile } from '@beacio/core/profiles'
+If `beacio --help` in `@beacio/mcp` lists `--json`, use `beacio --json` for local command arguments and offline guides. For instance, `beacio guide peripheral --json` shows how to make the phone a GATT server. Check each requested role with `beacio check --intent <intent> --json`. A successful foreground connection alone cannot prove background or peripheral behavior.
 
-const profile = new HeartRateProfile(device)
-profile.onHeartRate((data) => {
-  console.log(`BPM: ${data.heartRate}, Contact: ${data.contactDetected}`)
-})
-```
+## Integration Path B for an existing Web Bluetooth app
 
-### Step 5 (optional): Add iOS Safari support
-The detect helpers ship inside `@beacio/core` — import the `/detect` subpath:
-```
-npm install @beacio/core
-```
-```typescript
-import { initBeacio } from '@beacio/core/detect'
-initBeacio({})
-```
+Try the working app in Safari first. It may need zero edits. Preserve existing filters and grants. Add only known missing service UUIDs to `optionalServices`, including for a name filter. If local tools are already configured, review `beacio_patch_existing_app` or `beacio migrate --dry-run` for service grants and stale Safari messages. Keep the optional `browser-auto.global.js` bootstrap separate. Avoid adding a second loader. Recheck that the same migration yields no further edits. See [installation and recovery](skills/web-bluetooth-device-app/references/troubleshooting.md).
 
-## Integration Path B: Existing Web Bluetooth App (iOS Safari support)
+## Keep users in control
 
-You already have a working `navigator.bluetooth` app (Chrome/Android) and want it to run on iPhone Safari. Don't hand-edit it — run `npx beacio migrate` (or, for an agent, call the `beacio_patch_existing_app` MCP tool) to apply the three edits below in place.
+- **Write approval** · Start read-only. Confirm actuator writes per device and connection session. Reset consent on disconnect, reload, target change or revocation. Confirm every critical write and approve persistent actions separately. Never automate firmware or bypass vendor authentication.
+- Respect the [GATT blocklist](https://github.com/WebBluetoothCG/registries/blob/master/gatt_blocklist.txt). Never automate DFU.
+- Keep device data and health readings on the phone unless the user specifically authorizes sharing. Keep secrets out of static files. Omit analytics. Do not send source code, fingerprints or logs to a service for troubleshooting.
+- Exercise packet boundaries, cancellation, disconnect, denial and Stop with a simulated peer. Verify a reading, state change or peer interaction on real hardware before reporting a live result.
 
-### Step 1: Load the canonical `@beacio/core` bootstrap first
+## Deliver the app
 
-The classic global `browser-auto.global.js` build polyfills `navigator.bluetooth` on iOS and self-no-ops on Chrome/Android. It MUST load before any code that reads `navigator.bluetooth`:
-```html
-<script src="https://cdn.beacio.com/@beacio/core@2.1.0/dist/browser-auto.global.js"></script>
-```
+**Phone access** · Prefer a private or existing HTTPS preview. Otherwise, if beacio share is listed, review the static build and ask before opening a temporary public tunnel. Anyone with the link can read the files until you stop it. Keep it running for the test. Without an approved host, return the bundle and report phone access as blocked. Ask separately before publishing.
 
-### Step 2: Add `optionalServices` to your existing iOS `requestDevice` call
+Open the clean link or QR in a regular Safari tab. Keep its origin across revisions. Explain what will be public and get permission for the site and exact files. Keep credentials and claim details private.
 
-iOS enforces the service allow-list strictly, so every service you later `getPrimaryService()` must be declared. Add the filtered services to `optionalServices` (additive — it does not remove any filter):
-```typescript
-const device = await navigator.bluetooth.requestDevice({
-  filters: [{ services: ['heart_rate'] }],
-  optionalServices: ['heart_rate'], // required on iOS Safari for getPrimaryService()
-})
-```
+When listed, use `beacio preview dist --json` to inspect a finished static directory offline. For a single-file app, copy only the public `index.html` into a clean output directory. Review the files and digest. Check `hostingEnabled`. Add `--spa` for client-side routes. This release has no live beacio hosting. If you have no authorized host, return the reviewed static files including `index.html` and explain that phone access still needs HTTPS. Avoid persistent work on a temporary site unless the person can stop it independently after expiry.
 
-### Step 3: Show the install banner + verify
-
-```
-npm install @beacio/core
-```
-```typescript
-import { initBeacio } from '@beacio/core/detect'
-initBeacio({}) // React/Next.js: wrap with <BeacioProvider> from '@beacio/react'
-```
-```
-npx beacio check
-```
-
-## MCP Server (for agent tools)
-```json
-{
-  "beacio": {
-    "command": "npx",
-    "args": ["-y", "@beacio/mcp"]
-  }
-}
-```
-
-## Rules
-- Do NOT modify existing `navigator.bluetooth` calls except to add the filtered services to `optionalServices` on iOS (the one edit Path B requires) — the extension handles the rest
-- Use human-readable UUID names (`'heart_rate'`) not hex (`'0x180D'`) — the SDK resolves automatically
-- Use `@beacio/core/profiles` for standard devices instead of writing raw GATT parsing code
-- For React, use `@beacio/react` hooks instead of raw event listeners
-- API key is optional (campaign tracking only)
-- The detect snippet only shows an install banner on iOS Safari when the extension is not installed
-- Works alongside native Web Bluetooth on Chrome/Android (no-op on non-iOS)
-- Requires HTTPS (localhost excepted)
+**Problem report** · Use only Docs URL, beacio version, Browser and version, OS and version, Stage, Error code, Next action. Mark missing facts as `unknown`. Preview locally before sharing. Omit private URLs, device names, identifiers, readings, payloads, user input, credentials, logs and exception text. If listed, `beacio report --help --json` shows the options for a local draft. Ask before opening its prefilled link, which sends the draft to GitHub. Ask separately before posting to the [public tracker](https://github.com/wklm/beacio-sdk/issues).

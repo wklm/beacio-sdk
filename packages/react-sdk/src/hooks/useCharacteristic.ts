@@ -56,8 +56,8 @@ export function useCharacteristic(
       const nextValue = await d.read(s, c);
       setValue(nextValue);
       return nextValue;
-    } catch (err) {
-      setError(BeacioError.from(err));
+    } catch (error_) {
+      setError(BeacioError.from(error_));
       return null;
     }
   }, [requireTarget]);
@@ -67,8 +67,8 @@ export function useCharacteristic(
       setError(null);
       const { device: d, serviceUUID: s, characteristicUUID: c } = requireTarget();
       await d.write(s, c, nextValue);
-    } catch (err) {
-      setError(BeacioError.from(err));
+    } catch (error_) {
+      setError(BeacioError.from(error_));
     }
   }, [requireTarget]);
 
@@ -77,8 +77,8 @@ export function useCharacteristic(
       setError(null);
       const { device: d, serviceUUID: s, characteristicUUID: c } = requireTarget();
       await d.writeWithoutResponse(s, c, nextValue);
-    } catch (err) {
-      setError(BeacioError.from(err));
+    } catch (error_) {
+      setError(BeacioError.from(error_));
     }
   }, [requireTarget]);
 
@@ -97,8 +97,8 @@ export function useCharacteristic(
 
       unsubscribeRef.current = unsub;
       setIsNotifying(true);
-    } catch (err) {
-      setError(BeacioError.from(err));
+    } catch (error_) {
+      setError(BeacioError.from(error_));
       setIsNotifying(false);
     }
   }, [requireTarget]);

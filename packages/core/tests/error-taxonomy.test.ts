@@ -3,7 +3,7 @@
  *
  * Pins what the refactor dissolved:
  *  - `classifyThrown(error: unknown, fallback: BeacioErrorCode)` exists and owns
- *    the carrier destructuring (DOM-name dance, message extraction, the GH #354
+ *    the carrier destructuring (DOM-name dance, message extraction, the
  *    carried code) that used to be copy-pasted at BOTH production call sites
  *    (`errors.ts` BeacioError.from, `detect/error-presenter.ts` resolve);
  *  - `classifyError` carries NO optional 4th argument — its signature is
@@ -11,8 +11,9 @@
  *  - the carried-code authority behaves identically through the seam;
  *  - Error/string fallback parity between `classifyThrown` and `classifyError`.
  */
-import { describe, expect, it } from '@jest/globals';
-import { classifyError, classifyThrown, type BeacioErrorCode } from '../src/error-taxonomy';
+import { describe, expect, it } from 'vitest';
+import { classifyError, classifyThrown } from '../src/error-taxonomy';
+import type { BeacioErrorCode } from '../src/error-taxonomy';
 import { ACTIVATION_DISMISSED, ACTIVATION_ENABLE_TIMED_OUT, CONDITION_CODE, beacioDomException } from '../src/error-conditions';
 
 /** Chromium's byte-frozen chooser-cancellation sentence (shared by three conditions). */
@@ -59,7 +60,7 @@ describe('R-14: classifyThrown(error, fallback) is the thrown-value seam', () =>
   });
 });
 
-describe('R-14: the carried code stays authoritative through the seam (GH #354)', () => {
+describe('R-14: the carried code stays authoritative through the seam', () => {
   it('a minted condition classifies by its carried code, not its frozen bytes', () => {
     expect(classifyThrown(beacioDomException(ACTIVATION_DISMISSED), 'DEVICE_NOT_FOUND')).toEqual({
       code: 'USER_CANCELLED',

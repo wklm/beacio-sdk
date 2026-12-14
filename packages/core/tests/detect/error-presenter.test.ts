@@ -1,60 +1,47 @@
+
+import { BeacioError, CARD_ID, cardEl, removeCard } from './__testsupport__/error-presenter-fixture';
 /**
- * @beacio/detect#presentError — the drop-in, framework-free branded error card a
- * vanilla-JS site routes its own error-message helper + connect-catch alerts through.
+ * REQ-SDK-05: @beacio/detect#presentError — the drop-in, framework-free branded
+ * error card a vanilla-JS integrator routes its generateErrorMsg() + connect-catch alerts through.
  *
  * The polished branded surface already exists (banner.ts) but is stranded behind
- * the @beacio/core API; such a site uses raw navigator.bluetooth across many call sites and
+ * the @beacio/core API; an integrating app uses raw navigator.bluetooth across 202 call sites and
  * will not rewrite them. presentError converts the worst surface — a blocking,
  * stack-leaking window.alert() — into a non-blocking, dismissible, branded,
  * recovery-oriented card with ~1-line edits.
  *
- * This test pins the acceptance criteria so the presenter cannot
+ * This test holds the REQ-SDK-05 acceptance criteria so the presenter cannot
  * silently regress: a card (NOT alert), per-code human copy, no stack/no
  * competitor names, retry affordance for retriable codes, raw DOMException/string
  * normalisation, identical-error debounce, and the i18n copy-override seam.
  *
- * jsdom; mirrors banner.test.ts / events.test.ts import style (`@jest/globals`).
+ * jsdom; mirrors banner.test.ts / events.test.ts import style (`vitest`).
  */
-import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
-import { presentError, type PresentErrorOptions } from '../../src/detect/error-presenter';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { presentError } from '../../src/detect/error-presenter';
+import type { PresentErrorOptions } from '../../src/detect/error-presenter';
 // The REAL union + retriable set (src/error-taxonomy.ts) — this file used to
 // re-declare both "because @beacio/core is an optional peer of @beacio/detect".
 // That package never existed; `./detect` is a subpath of core. A local copy could
 // only drift, so the test now asserts against the shipped tables themselves.
-import { RETRIABLE_CODES, type BeacioErrorCode } from '../../src/error-taxonomy';
+import { RETRIABLE_CODES } from '../../src/error-taxonomy';
+import type { BeacioErrorCode } from '../../src/error-taxonomy';
 // The shipped copy packs are typed `Record<BeacioErrorCode, string>` over that one
 // union, so their keys ARE the union at runtime — the same derivation the sibling
 // parity test uses (`error-presenter-core-parity.test.ts`). Restating the code list
 // here would re-introduce exactly the hand-copied twin this file's header says was
 // collapsed.
 import { EN_STRINGS } from '../../src/detect/i18n';
+import { ACTIVATION_RELOAD_REQUIRED, GRANT_WALL, beacioDomException } from '../../src/error-conditions';
+import { BeacioError as CoreError } from '../../src/errors';
 
-/**
- * A BeacioError-SHAPED object. The presenter consumes errors STRUCTURALLY
- * (anything with `.code` / `.message` / `.suggestion` / `.isRetriable`), so this
- * builds the shape a host page might hand it rather than importing the class.
- */
-class BeacioError extends Error {
-  readonly code: BeacioErrorCode;
-  readonly suggestion: string;
-  readonly isRetriable: boolean;
-  constructor(code: BeacioErrorCode, message?: string) {
-    super(message ?? code);
-    this.name = 'BeacioError';
-    this.code = code;
-    this.suggestion = message ?? `suggestion:${code}`;
-    this.isRetriable = RETRIABLE_CODES.has(code);
-  }
-}
-
-const CARD_ID = 'beacio-error';
 
 /**
  * Every code presentError must map to non-empty, stack-free human copy — DERIVED
  * from the shipped copy pack rather than restated, so a code added to
  * `BeacioErrorCode` cannot be silently skipped by this file.
  */
-const ALL_CODES = Object.keys(EN_STRINGS.error.titles) as BeacioErrorCode[];
+const ALL_CODES = Object.keys(EN_STRINGS.error.titles) as Array<BeacioErrorCode>;
 
 /**
  * The retriable/non-retriable partition comes from the ONE `RETRIABLE_CODES` set
@@ -62,9 +49,9 @@ const ALL_CODES = Object.keys(EN_STRINGS.error.titles) as BeacioErrorCode[];
  * below still buy is behavioural: that a retry affordance is actually RENDERED for
  * one side and actually ABSENT for the other.
  */
-const RETRIABLE: BeacioErrorCode[] = ALL_CODES.filter((c) => RETRIABLE_CODES.has(c));
+const RETRIABLE: Array<BeacioErrorCode> = ALL_CODES.filter((c) => RETRIABLE_CODES.has(c));
 
-const NON_RETRIABLE: BeacioErrorCode[] = ALL_CODES.filter((c) => !RETRIABLE_CODES.has(c));
+const NON_RETRIABLE: Array<BeacioErrorCode> = ALL_CODES.filter((c) => !RETRIABLE_CODES.has(c));
 
 /** Tokens that betray a leaked stack trace in the rendered card. */
 const STACK_TOKENS = [
@@ -81,34 +68,69 @@ const STACK_TOKENS = [
   'eval (',
 ];
 
-function cardEl(): HTMLElement | null {
-  return document.getElementById(CARD_ID);
-}
-
 function cardText(): string {
   const el = cardEl();
-  return (el?.textContent || '').replace(/\s+/g, ' ');
+  return (el?.textContent || '').replaceAll(/\s+/g, ' ');
 }
 
-function removeCard(): void {
-  cardEl()?.remove();
-}
-
-describe('presentError renders a branded, non-blocking error card', () => {
-  let alertSpy: ReturnType<typeof jest.spyOn>;
+describe('REQ-SDK-05 presentError renders a branded, non-blocking error card', () => {
+  let alertSpy: ReturnType<typeof vi.spyOn>;
 
   beforeEach(() => {
     document.body.innerHTML = '';
     // The whole point of the issue: NEVER window.alert. Spy so every test can
     // assert the blocking dialog is not used.
-    alertSpy = jest.spyOn(window, 'alert').mockImplementation(() => {});
+    alertSpy = vi.spyOn(window, 'alert').mockImplementation(() => {});
   });
 
   afterEach(() => {
     removeCard();
     document.body.innerHTML = '';
     alertSpy.mockRestore();
-    jest.useRealTimers();
+    vi.useRealTimers();
+  });
+
+  it('shows German reload recovery for a late-document activation error', () => {
+    const card = presentError(beacioDomException(ACTIVATION_RELOAD_REQUIRED), { lang: 'de' });
+    expect(card?.textContent).toContain('Seite neu laden');
+    expect(card?.textContent).toContain('Lade diese Seite neu und versuche es erneut.');
+  });
+
+  it.each([
+    ['en', 'Reload this page', 'Reload this page and try again.'],
+    ['de', 'Seite neu laden', 'Lade diese Seite neu und versuche es erneut.'],
+  ])('preserves %s reload recovery after SDK error normalization', (lang, title, body) => {
+    const error = CoreError.from(beacioDomException(ACTIVATION_RELOAD_REQUIRED));
+    const card = presentError(error, { lang });
+    expect(card?.dataset.beacioErrorCode).toBe('EXTENSION_NOT_ENABLED');
+    expect(card?.textContent).toContain(title);
+    expect(card?.textContent).toContain(body);
+    expect(card?.textContent).not.toContain('not allowed on this site');
+  });
+
+  it('replaces site-permission advice with reload advice even within the coalescing window', () => {
+    const grant = presentError(beacioDomException(GRANT_WALL), { lang: 'en' });
+    expect(grant?.textContent).toContain('beacio is not allowed on this site yet.');
+    const reload = presentError(beacioDomException(ACTIVATION_RELOAD_REQUIRED), { lang: 'en' });
+    expect(reload).not.toBeNull();
+    expect(reload?.textContent).toContain('Reload this page and try again.');
+    expect(presentError(beacioDomException(ACTIVATION_RELOAD_REQUIRED), { lang: 'en' })).toBeNull();
+  });
+
+  it('preserves reload recovery for a structural error from another SDK realm', () => {
+    const card = presentError({ code: 'EXTENSION_NOT_ENABLED', message: 'Reload this page and try again.' }, { lang: 'de' });
+    expect(card?.textContent).toContain('Lade diese Seite neu und versuche es erneut.');
+  });
+
+  it('allows localized reload copy overrides without showing an operation retry', () => {
+    const card = presentError(beacioDomException(ACTIVATION_RELOAD_REQUIRED), {
+      lang: 'de',
+      strings: { reloadRequired: { title: 'Neu öffnen', body: 'Bitte diese Seite neu laden.' } },
+      onRetry: vi.fn(),
+    });
+    expect(card?.textContent).toContain('Neu öffnen');
+    expect(card?.textContent).toContain('Bitte diese Seite neu laden.');
+    expect(card?.textContent).not.toContain('Erneut versuchen');
   });
 
   // AC1: a non-blocking, dismissible, branded card — not window.alert — with an
@@ -169,10 +191,10 @@ describe('presentError renders a branded, non-blocking error card', () => {
     }
   });
 
-  // AC1: the retry affordance invokes a caller-supplied onRetry handler (so a site
+  // AC1: the retry affordance invokes a caller-supplied onRetry handler (so an integrator
   // can re-run connect()), and dismisses the card.
   it('AC1: tapping retry invokes onRetry and dismisses the card', () => {
-    const onRetry = jest.fn();
+    const onRetry = vi.fn();
     presentError(new BeacioError('DEVICE_DISCONNECTED'), { onRetry });
     const el = cardEl()!;
     const retry = Array.from(el.querySelectorAll<HTMLElement>('button, a')).find((c) =>
@@ -200,8 +222,8 @@ describe('presentError renders a branded, non-blocking error card', () => {
     expect(text).not.toContain('NetworkError:');
   });
 
-  // AC1: a bare string renders branded copy in a card (this is a site's own
-  // error-message helper path), not a window.alert of the raw string.
+  // AC1: a bare string renders branded copy in a card (this is an integrating app's
+  // generateErrorMsg(errMsg) path), not a window.alert of the raw string.
   it('AC1: a bare string message renders as a branded card, not window.alert', () => {
     presentError('Connection failed. Please move closer to the device.');
     expect(alertSpy).not.toHaveBeenCalled();
@@ -210,21 +232,21 @@ describe('presentError renders a branded, non-blocking error card', () => {
     expect(text).toContain('Connection failed');
   });
 
-  // AC1/AC6: the bare-string path is a site's own error-message helper ->
-  // presentError(errMsg) chokepoint. Such a site's real strings are built from the native
-  // error (an app may append `error.stack` and reference the
+  // AC1/AC6: the bare-string path is an integrating app's generateErrorMsg(errMsg) ->
+  // presentError(errMsg) chokepoint. The fork's real strings are built from the native
+  // error (main.js historically appends `error.stack` and references the
   // competitor name), so a string handed to presentError can ITSELF carry a stack
   // frame, a native webkit:// URL, or "Bluefy". AC1 requires presentError to
   // "strip/omit any stack trace ... and never emit competitor names" for ANY input
   // — and the file's own contract promises the card NEVER leaks those. The branded
   // copy table protects the structured/DOMException paths, but a bare string was
   // rendered verbatim; these pin the bare-string sanitisation so the leak cannot
-  // return on the very path such a site integrates through.
+  // return on the very path an integrating app goes through.
   it('AC1/AC6: a bare string carrying a stack/native-URL is sanitised in the card (leading sentence kept)', () => {
     presentError(
       'GATT operation failed: the device disconnected.\n' +
-        '    at BeacioDevice.read (webkit://internal/device.js:212:7)\n' +
-        '    at async onConnectClick (https://app.example.com/js/main.js:48:15)'
+        '    at BeacioDevice.read (webkit://internal/device.js:1018:23)\n' +
+        '    at async onButtonClick (https://app.example.com/js/main.js:736:9)'
     );
     expect(alertSpy).not.toHaveBeenCalled();
     const text = cardText();
@@ -236,11 +258,11 @@ describe('presentError renders a branded, non-blocking error card', () => {
       expect(text).not.toContain(tok);
     }
     expect(text).not.toContain('at BeacioDevice.read');
-    expect(text).not.toContain('at async onConnectClick');
+    expect(text).not.toContain('at async onButtonClick');
   });
 
   it('AC1/AC6: a bare string mentioning the competitor name never emits it in the card', () => {
-    presentError('Bluetooth unavailable. Open this page in Bluefy or the Web BLE browser.');
+    presentError('Bluetooth unavailable. Please use Bluefy or the Web BLE browser instead.');
     expect(alertSpy).not.toHaveBeenCalled();
     const text = cardText();
     expect(text.length).toBeGreaterThan(0);
@@ -263,7 +285,7 @@ describe('presentError renders a branded, non-blocking error card', () => {
   });
 
   // AC2: repeated identical errors within a short window are debounced/coalesced —
-  // defends against a burst of repeated alerts.
+  // defends against an integrator app's 500ms backgrounding alert-storm.
   it('AC2: two identical errors fired within the debounce window produce a single card', () => {
     presentError(new BeacioError('DEVICE_DISCONNECTED'));
     presentError(new BeacioError('DEVICE_DISCONNECTED'));
@@ -282,11 +304,11 @@ describe('presentError renders a branded, non-blocking error card', () => {
   // BannerOptions) appear in the card.
   it('AC1: honors operatorName and a CTA/copy override', () => {
     presentError(new BeacioError('DEVICE_DISCONNECTED'), {
-      operatorName: 'EXAMPLE & CO',
+      operatorName: 'ACME AUDIO',
       retryText: 'Reconnect now',
     });
     const text = cardText();
-    expect(text).toContain('EXAMPLE & CO');
+    expect(text).toContain('ACME AUDIO');
     expect(text).toContain('Reconnect now');
   });
 
@@ -305,7 +327,7 @@ describe('presentError renders a branded, non-blocking error card', () => {
     expect(el.style.borderRadius).toBe('4px');
   });
 
-  // AC7: the dismiss control label is a user-visible string the override
+  // AC7/REQ-SDK-07: the dismiss control label is a user-visible string the override
   // object explicitly enumerates ("dismiss label"). It must be localizable via both
   // the dedicated dismissText option and strings.dismiss — and surface on the
   // rendered control (accessible name), not just be computed and discarded.

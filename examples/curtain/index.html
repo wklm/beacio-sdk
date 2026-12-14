@@ -1,0 +1,410 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>My curtain</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f4f3ed;color:#173b39;font:1rem/1.48 system-ui}
+main{width:min(34rem,100%);margin:auto;padding:1.2rem}
+h1{font-size:2rem;font-weight:650;letter-spacing:-.05em;margin:.2rem 0}
+p,output{margin:.65rem 0;overflow-wrap:anywhere}
+output{display:block;font-weight:600}
+a{color:inherit;text-underline-offset:.2em}
+button,select{font:inherit;min-height:48px;border:.08rem solid #456563;border-radius:.85rem;padding:.65rem;background:white;color:inherit}
+button{font-weight:600;cursor:pointer}
+button:disabled,select:disabled{opacity:.55;cursor:default}
+.primary{color:white;background:#165952;border-color:#165952}
+.row{display:flex;flex-wrap:wrap;gap:.55rem;margin:.75rem 0}
+.row>*{flex:1 1 auto}
+#bar,#reading{display:flex;align-items:center;justify-content:space-between;gap:.45rem}
+#reading{margin-top:.65rem}
+#end{white-space:nowrap}
+#mode{display:inline-block;font-size:.88rem;font-weight:650;padding:.25rem .65rem;background:white;border-radius:1rem}
+#mode.sim{background:#ffde83;color:#432d01}
+#card{padding:1rem 1.1rem;background:white;border-radius:1.2rem}
+#window{height:6rem;overflow:hidden;border-radius:.85rem;background:radial-gradient(circle at 75% 42%,#fff3be 0 1.4rem,transparent 1.5rem),linear-gradient(#8bbabd,#d4e5cf 85%,#82ab89)}
+#fabric{height:100%;width:0;background:repeating-linear-gradient(90deg,#2c635d,#56978e 1rem,#3a786d 1.7rem)}
+#level{font-size:1.6rem;letter-spacing:-.04em;margin:0}
+label{display:block;margin:.75rem 0}
+input{accent-color:#165952}
+input[type=checkbox]{width:1.4rem;height:1.4rem;vertical-align:middle}
+input[type=range]{width:100%;height:2.6rem}
+#help{background:#fff1ce;border-radius:.8rem;padding:.9rem}
+summary{cursor:pointer}
+[hidden]{display:none}
+</style>
+<main>
+<div id="bar"><span id="mode">Disconnected</span><button id="end" hidden>Disconnect</button></div>
+<h1 id="title">My curtain</h1>
+<p id="identity" hidden>Chooser name (unverified) · <bdi id="device"></bdi></p>
+<label id="pick">My model
+<select id="model">
+<option value="switchbot-curtain">SwitchBot Curtain</option>
+<option value="switchbot-curtain-3">SwitchBot Curtain 3</option>
+</select>
+</label>
+<p id="help" hidden><span id="hint"></span> <a id="setup" href="https://beacio.com/setup" target="_blank" rel="noopener noreferrer">Set up beacio</a></p>
+<details id="intro"><summary>Can I use my curtain?</summary>
+Use one calibrated motor. Before connecting, check the label and firmware against the vendor’s
+<a href="https://github.com/OpenWonderLabs/SwitchBotAPI-BLE/blob/d24982611f3c2a495f49fcd86191c08b6bf52fa9/devicetypes/curtain.md">Curtain</a> or
+<a href="https://github.com/OpenWonderLabs/SwitchBotAPI-BLE/blob/d24982611f3c2a495f49fcd86191c08b6bf52fa9/devicetypes/curtain3.md">Curtain 3</a> guide.
+This page supports commands without a vendor key. If a key is required or you’re unsure, use the simulator or vendor app.
+For iPhone or iPad use HTTPS in Safari with beacio. Readings stay here.</details>
+<div id="actions" class="row">
+<button id="connect" class="primary">Choose device</button>
+<button id="simulate">Try simulator</button>
+</div>
+<section id="card">
+<div id="window" aria-hidden="true"><div id="fabric"></div></div>
+<div id="reading"><output id="level">No reading yet</output><button id="refresh" hidden>Refresh</button></div>
+<p id="details"></p>
+<output id="status" aria-live="polite">Start with one calibrated curtain. Unsure of the model? Check the label first.</output>
+<div id="inspection" hidden>
+<label id="matchRow"><input id="match" type="checkbox" autocomplete="off"> I matched the model and verified support for unencrypted BLE status queries.</label>
+<button id="read">Read curtain details</button>
+</div>
+<div id="controls" hidden>
+<p id="verify">Check that this firmware supports unencrypted movement commands. If unsure, stay read-only and ask the vendor.</p>
+<label><input id="allow" type="checkbox" autocomplete="off"> <span id="permission"></span></label>
+<p id="warning" hidden>Use the physical controls to stop a moving motor. Leaving ends app control.</p>
+<div id="movement" hidden>
+<label id="speedRow" hidden>Motor speed <select id="speed"><option value="high">High</option><option value="low">Low</option></select></label>
+<div class="row">
+<button id="open">Open</button>
+<button id="half">50% closed</button>
+<button id="close">Close</button>
+</div>
+<label>Set position · <span id="target">50% closed</span>
+<input id="percent" type="range" min="0" max="100" step="1" value="50"></label>
+<button id="move" class="primary">Move to position</button>
+</div>
+</div>
+</section>
+<label id="simulation" hidden>Simulate the next movement
+<select id="scenario">
+<option value="normal">Normal</option>
+<option value="busy">Busy</option>
+<option value="low">Low battery</option>
+<option value="offline">Disconnect</option>
+</select>
+</label>
+
+</main>
+<script type="module">
+const BEACIO_CURTAIN_EXAMPLE = 'switchbot-curtain';
+const byId = id => document.getElementById(id);
+const model = byId('model'), allow = byId('allow'), match = byId('match');
+const text = (id, value) => { byId(id).textContent = value; };
+const show = message => text('status', message);
+const later = ms => new Promise(resolve => setTimeout(resolve, ms));
+model.value = BEACIO_CURTAIN_EXAMPLE;
+let current;
+
+function ready() {
+  const embedded = window.top !== window || !window.isSecureContext;
+  const standalone = navigator.standalone || window.matchMedia?.('(display-mode: standalone)').matches;
+  const missing = typeof navigator.bluetooth?.requestDevice !== 'function';
+  byId('help').hidden = !!current || (!embedded && !missing);
+  byId('setup').hidden = !missing || embedded || !!standalone;
+  text('hint', embedded ? 'Open the HTTPS link directly in Safari, outside the preview.'
+    : standalone ? 'Open in Safari, outside the Home Screen web app.'
+    : 'Safari needs beacio for Bluetooth. Allow it on this website, then return here.');
+  return !embedded && !missing;
+}
+function render() {
+  const s = current;
+  const active = !!s, demo = !!s?.demo;
+  byId('mode').className = demo ? 'sim' : '';
+  text('mode', demo ? 'Simulation' : active ? 'Device session' : 'Disconnected');
+  ready();
+  text('title', active ? 'SwitchBot ' + s.label : 'My curtain');
+  byId('identity').hidden = demo || !s?.connected;
+  byId('pick').hidden = byId('intro').hidden = byId('actions').hidden = active;
+  byId('end').hidden = !active;
+  text('end', demo ? 'Exit simulator' : 'Disconnect');
+  byId('inspection').hidden = !s?.connected || !!s.verified;
+  byId('matchRow').hidden = demo;
+  text('read', demo ? 'Read sample details' : 'Read curtain details');
+  byId('read').disabled = !!s?.busy || !s?.matched;
+  byId('refresh').hidden = !s?.verified;
+  byId('refresh').disabled = !!s?.busy;
+  byId('verify').hidden = demo || !!s?.allowed;
+  text('permission', demo ? 'Allow simulated movement until I exit.'
+    : 'I verified the device, firmware and direction. Allow 0–100% movement until disconnect.');
+  byId('simulation').hidden = !demo;
+  byId('controls').hidden = !s?.verified;
+  byId('movement').hidden = !s?.allowed;
+  byId('speedRow').hidden = !s?.third;
+  byId('warning').hidden = demo || !s?.verified;
+  for (const id of ['move','open','half','close','speed','percent','scenario']) byId(id).disabled = !!s?.busy;
+}
+function end(reason) {
+  const s = current;
+  current = null;
+  match.checked = allow.checked = false;
+  text('device', '');
+  byId('scenario').value = 'normal';
+  byId('speed').value = 'high';
+  setTarget(50);
+  if (s) {
+    s.allowed = false;
+    s.pending?.fail(new Error('Ended'));
+    s.rx?.removeEventListener('characteristicvaluechanged', s.notification);
+    s.device?.removeEventListener('gattserverdisconnected', s.lost);
+    s.device?.gatt?.disconnect();
+  }
+  text('level', 'No reading yet');
+  text('details', '');
+  byId('fabric').style.width = '0%';
+  render();
+  show((s?.demo ? 'Simulation · ' : '') + reason);
+}
+function failure(error, stage) {
+  if (error.message === 'User has not enabled Web Bluetooth for this origin.') return 'In Safari open Page Menu (iPhone) or Manage Extensions in the address bar (iPad) → beacio → Enable Web Bluetooth. Try again.';
+  if (['Beacio activation timed out','Reload this page and try again.'].includes(error.message)) return 'Reload in Safari and check site access before choosing again.';
+  if (error instanceof CurtainError) return error.message;
+  if (error.name === 'NotFoundError' && stage === 'chooser') return 'No device chosen. Tap to choose again.';
+  if (error.name === 'NotFoundError') return 'Missing curtain service or characteristic. Check the exact model.';
+  if (error.name === 'SecurityError' || error.name === 'NotAllowedError') return 'Check Bluetooth and website permissions. Use the vendor app for protected devices.';
+  return 'Connection interrupted. Check power, Bluetooth and range, then reconnect.';
+}
+class CurtainError extends Error {}
+function requireState(ok, message) {
+  if (!ok) throw new CurtainError(message);
+}
+function live(s) {
+  requireState(s === current && s.model === model.value && (s.demo || s.device?.gatt?.connected), 'Session ended. Choose the intended device again.');
+}
+
+// Both readbacks use eight bytes without a request ID.
+function decode(kind, value) {
+  const malformed = 'Unexpected reply. Check the exact model and firmware before reconnecting.';
+  requireState(value?.byteLength > 0 && value.byteLength <= 20, malformed);
+  const bytes = Array.from({length:value.byteLength}, (_, i) => value.getUint8(i));
+  if (bytes[0] !== 1) {
+    const message = {3:'Curtain busy. Let it settle before reconnecting.', 6:'Low battery. Charge the curtain first.', 14:'Curtain disconnected. Check power and range.'};
+    throw new CurtainError(message[bytes[0]] || 'Unsupported or protected interface. Check vendor authorization and firmware.');
+  }
+  if (kind === 'position') {
+    requireState(bytes.length === 3 && bytes[1] <= 100 && bytes[2] <= 100, malformed);
+    return;
+  }
+  requireState(bytes.length === 8, malformed);
+  requireState(bytes[3] === 1, 'Expected one curtain. Check the chain in the vendor app.');
+  if (kind === 'info') {
+    requireState(!(bytes[4] & 8) && (bytes[5] & 4), 'Check faults and calibrate the curtain first.');
+    requireState(!(bytes[5] & 67), 'Curtain moving or state unknown. Check the curtain first.');
+    requireState(bytes[1] <= 100 && bytes[6] <= 100, malformed);
+    return { position:bytes[6], firmware:bytes[2], reversed:!!(bytes[4] & 128) };
+  }
+  const motion = (bytes[1] >> 4) & 3, position = bytes[4] & 127, battery = bytes[5] & 127;
+  requireState(position <= 100 && battery <= 100 && motion !== 3, malformed);
+  requireState(!(bytes[1] & 64), 'Delayed movement pending. Check the vendor app before reconnecting.');
+  return { motion, position, battery };
+}
+function exchange(s, kind, packet) {
+  live(s);
+  requireState(!s.pending && (kind !== 'position' || (s.allowed && allow.checked)), 'Read details and confirm movement first.');
+  return new Promise((resolve, reject) => {
+    let written = false, received = false, data;
+    function finish(error) {
+      if (s.pending !== job || (!error && !(written && received))) return;
+      clearTimeout(timer);
+      s.pending = null;
+      if (error) reject(error);
+      else resolve(data);
+    }
+    const job = s.pending = {
+      fail: finish,
+      receive(value) {
+        try {
+          requireState(!received, 'Duplicate reply. Check status before reconnecting.');
+          data = decode(kind, value);
+          received = true;
+          finish();
+        } catch (error) { finish(error); }
+      }
+    };
+    const timer = setTimeout(() => finish(new CurtainError('No confirmed reply. Reconnect and read the actual state.')), 6000);
+    try {
+      s.tx.writeValueWithResponse(Uint8Array.from(packet)).then(() => { written = true; finish(); }, finish);
+    } catch (error) { finish(error); }
+  });
+}
+function readStatus(s) { return exchange(s, 'status', [0x57,0x0f,0x46,0x81,1]); }
+function display(s, state) {
+  live(s);
+  text('level', state.position + '% closed');
+  byId('fabric').style.width = state.position + '%';
+  const hex = s.info.firmware.toString(16).padStart(2, '0');
+  text('details', 'Battery ' + state.battery + '% · Firmware byte 0x' + hex
+    + ' · ' + (s.info.reversed ? 'Reversed direction' : 'Standard direction'));
+}
+async function inspect(s) {
+  requireState(s.matched, 'Check the exact model and supported interface first.');
+  show('Checking configuration and position…');
+  const info = await exchange(s, 'info', [0x57,2]);
+  const state = await readStatus(s);
+  live(s);
+  requireState(!state.motion && info.position === state.position, 'Position is changing or uncertain. Recheck when stationary.');
+  if (s.info) requireState(info.firmware === s.info.firmware && info.reversed === s.info.reversed, 'Configuration changed. Reconnect and verify it again.');
+  s.info = info;
+  display(s, state);
+  s.verified = true;
+  show(s.allowed ? 'Movement enabled for this connection.' : 'Read-only. Confirm compatibility before enabling movement.');
+}
+async function move(s, position) {
+  requireState(s.allowed && s.verified && Number.isInteger(position) && position >= 0 && position <= 100, 'Check consent and position.');
+  const speed = byId('speed').value;
+  requireState(['low','high'].includes(speed), 'Choose a supported speed.');
+  setTarget(position);
+  const mode = s.third ? (speed === 'low' ? 1 : 0) : 255;
+  await inspect(s);
+  live(s);
+  if (position === s.info.position) return show('Already at the requested position.');
+  show('Sending one movement…');
+  await exchange(s, 'position', [0x57,0x0f,0x45,1,5,mode,position]);
+  live(s);
+  show('Acknowledged. Waiting for the curtain to settle…');
+  for (let attempt = 0; attempt < 45; attempt++) {
+    await later(s.demo ? 300 : 1000);
+    const state = await readStatus(s);
+    display(s, state);
+    if (!state.motion && state.position === position) return show('Confirmed at ' + position + '% closed.');
+    show(state.motion ? 'Moving…' : 'Waiting for the requested position…');
+  }
+  throw new CurtainError('Position unconfirmed. Check the curtain before another action.');
+}
+async function run(action) {
+  const s = current;
+  if (!s?.connected || s.busy) return;
+  s.busy = true;
+  render();
+  try { await action(s); }
+  catch (error) {
+    if (s === current) end(failure(error, 'command') + ' No automatic retry. Check the motor.');
+  } finally {
+    if (s === current) { s.busy = false; render(); }
+  }
+}
+
+function simulator(s) {
+  let position = s.third ? 0 : 100, target = position;
+  const reply = bytes => s.pending.receive(new DataView(Uint8Array.from(bytes).buffer));
+  return { async writeValueWithResponse(frame) {
+    if (frame[1] === 2) return reply([1,78,s.third ? 9 : 33,1,s.third ? 240 : 112,4,position,0]);
+    if (frame[2] === 0x45) {
+      const problem = byId('scenario').value;
+      if (problem === 'offline') return s.lost();
+      if (problem !== 'normal') return reply([problem === 'busy' ? 3 : 6]);
+      target = frame[6];
+      return reply([1,position,0]);
+    }
+    const motion = target < position ? 16 : target > position ? 32 : 0;
+    reply([1,motion,0,1,position,78,0,0]);
+    position = target;
+  }};
+}
+async function connect(demo) {
+  if (current) return;
+  if (!demo && !ready()) return show('Check the Safari instructions above, then tap again.');
+  const selected = model.value;
+  if (!['switchbot-curtain','switchbot-curtain-3'].includes(selected)) return show('Check the model first.');
+  const s = current = { model:selected, third:selected === 'switchbot-curtain-3', demo, matched:demo, busy:true, allowed:false };
+  s.label = s.third ? 'Curtain 3' : 'Curtain';
+  s.lost = () => { if (current === s) end('Disconnected. Check the motor and reconnect to read the actual state.'); };
+  match.checked = allow.checked = false;
+  render();
+  let stage = 'chooser';
+  try {
+    if (demo) {
+      s.tx = simulator(s);
+    } else {
+      const device = await navigator.bluetooth.requestDevice({
+        acceptAllDevices:true, optionalServices:['cba20d00-224d-11e6-9fb8-0002a5d5c51b']
+      });
+      if (s !== current) return;
+      stage = 'connection';
+      s.device = device;
+      device.addEventListener('gattserverdisconnected', s.lost);
+      show('Connecting…');
+      const server = await device.gatt.connect();
+      if (s !== current) {
+        const next = current?.device;
+        const reused = next === device || next?.gatt === device.gatt || next?.gatt === server ||
+          (device.id && next?.id === device.id);
+        if (!reused && server.connected) device.gatt.disconnect();
+        return;
+      }
+      const service = await server.getPrimaryService('cba20d00-224d-11e6-9fb8-0002a5d5c51b');
+      live(s);
+      s.tx = await service.getCharacteristic('cba20002-224d-11e6-9fb8-0002a5d5c51b');
+      live(s);
+      s.rx = await service.getCharacteristic('cba20003-224d-11e6-9fb8-0002a5d5c51b');
+      live(s);
+      requireState(s.tx.properties.write && s.rx.properties.notify && typeof s.tx.writeValueWithResponse === 'function', 'Check the exact model and its write and notify support.');
+      s.notification = event => {
+        if (current !== s || event.target !== s.rx) return;
+        if (!s.pending) return end('Unexpected reply. Reconnect before sending a command.');
+        s.pending.receive(s.rx.value);
+      };
+      s.rx.addEventListener('characteristicvaluechanged', s.notification);
+      await s.rx.startNotifications();
+      live(s);
+      text('device', (device.name || 'Unnamed device').slice(0, 60).replace(/[\p{Cc}\p{Bidi_Control}]/gu, ''));
+    }
+    s.connected = true;
+    s.busy = false;
+    render();
+    show(demo ? 'Simulator ready. Read the sample curtain first.' : 'Check the physical model. Names and services can match other products. Reading sends two queries.');
+  } catch (error) {
+    if (s === current) end(failure(error, stage));
+  }
+}
+
+byId('connect').onclick = () => connect(false);
+byId('simulate').onclick = () => connect(true);
+byId('end').onclick = () => end(current?.demo ? 'Exited. Choose a device to start a new session.' : 'Control ended. Check the motor before reconnecting.');
+byId('read').onclick = byId('refresh').onclick = () => {
+  if (current?.matched) return run(inspect);
+};
+match.checked = allow.checked = false;
+match.onchange = () => {
+  const s = current;
+  if (!s?.connected || s.demo) return;
+  if (!match.checked && (s.verified || s.busy)) return end('Model match withdrawn. Reconnect to verify.');
+  s.matched = match.checked;
+  render();
+};
+allow.onchange = () => {
+  const s = current;
+  if (!s?.verified || (s.busy && allow.checked)) { allow.checked = false; return; }
+  if (!allow.checked && s.busy) return end('Permission revoked. Check the motor.');
+  s.allowed = allow.checked;
+  render();
+  show(s.allowed ? 'Movement enabled for this connection.' : 'Read-only. Movement permission revoked.');
+};
+for (const [id, value] of [['open',0],['half',50],['close',100]]) {
+  byId(id).onclick = () => run(s => move(s, value));
+}
+function setTarget(value) {
+  byId('percent').value = value;
+  text('target', value + '% closed');
+}
+byId('percent').oninput = () => setTarget(byId('percent').value);
+byId('move').onclick = () => run(s => move(s, byId('percent').valueAsNumber));
+model.onchange = () => end('Model changed. Select the intended device again.');
+function suspend() {
+  if (current) end('Control ended. Check the motor. Reconnect and verify before moving again.');
+}
+window.addEventListener('pagehide', suspend);
+window.addEventListener('pageshow', ready);
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible') suspend();
+  else ready();
+});
+render();
+</script>
+</html>

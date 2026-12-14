@@ -1,14 +1,14 @@
 /**
- * Per-site-DENIED wiring guard for @beacio/detect's initBeacio().
+ * REQ-SDK-03: per-site-DENIED wiring guard for @beacio/detect's initBeacio().
  *
  * The 'denied' state — extension enabled but this ORIGIN not granted "Allow
  * Every Website" — is the one funnel position the in-page flow can distinguish
  * but the install-state markers cannot: getExtensionInstallState() only returns
  * 'not-installed' | 'installed-inactive' | 'active' (detect.ts:17). The W3C
  * signal for it is `navigator.bluetooth` being DEFINED while
- * navigator.bluetooth.getAvailability() resolves false. The fix requires
+ * navigator.bluetooth.getAvailability() resolves false. REQ-SDK-03 AC2 requires
  * initBeacio() to derive that 'denied' refinement and forward it to the banner,
- * so the user sees the aA -> Manage Extensions -> Allow Every Website guidance
+ * so the user sees the allow-on-every-website guidance
  * instead of the generic "install the app" sheet.
  *
  * Without this wiring the banner's 'denied' STATE_COPY branch is DEAD from the
@@ -16,35 +16,33 @@
  * state:'denied'). This test pins the derivation so it cannot silently regress.
  *
  * Strategy: stub ../src/detect (isIOSSafari -> true, getExtensionInstallState ->
- * 'active'), stub ../src/banner (showInstallBanner as a spy), stub ../src/api
- * (reportEvent no-op), and define navigator.bluetooth.getAvailability -> false on
+ * 'active'), stub ../src/banner (showInstallBanner as a spy), and define
+ * navigator.bluetooth.getAvailability -> false on
  * the jsdom global. Assert showInstallBanner is invoked with state:'denied'
  * (NOT 'active'/generic). RED until index.ts inspects getAvailability().
  *
  * Run via:
- *   npx jest --config packages/detect/jest.config.js --rootDir packages/detect install-state
+ *   npm test -w packages/core -- detect/install-state
  */
-import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const showInstallBanner = jest.fn();
-const getExtensionInstallState = jest.fn<() => Promise<string>>();
+const showInstallBanner = vi.fn();
+const getExtensionInstallState = vi.fn<() => Promise<string>>();
 
-jest.mock('../../src/detect/detect', () => ({
+vi.mock('../../src/detect/detect', () => ({
   isIOSSafari: () => true,
+  // This suite is about the SAFARI-TAB 'denied' derivation, so the Home
+  // Screen web-app branch (which outranks it) must stay out of the way. The double
+  // must still DEFINE the predicate — initBeacio's classifier reads it through this module.
+  isIOSHomeScreenWebApp: () => false,
   getExtensionInstallState: () => getExtensionInstallState(),
   isExtensionInstalled: async () => true,
 }));
 
-jest.mock('../../src/detect/banner', () => ({
-  showInstallBanner: (...args: unknown[]) => showInstallBanner(...args),
+vi.mock('../../src/detect/banner', () => ({
+  showInstallBanner: (...args: Array<unknown>) => showInstallBanner(...args),
   removeInstallBanner: () => {},
   SETUP_STEPS: [],
-}));
-
-// reportEvent does a real network/beacon call; neutralise it for the unit test.
-jest.mock('../../src/detect/api', () => ({
-  reportEvent: () => {},
-  validateApiKey: () => true,
 }));
 
 function setBluetooth(value: unknown): void {
@@ -54,9 +52,9 @@ function setBluetooth(value: unknown): void {
   });
 }
 
-describe('initBeacio derives the per-site "denied" state from getAvailability()', () => {
+describe('REQ-SDK-03 initBeacio derives the per-site "denied" state from getAvailability()', () => {
   beforeEach(() => {
-    jest.resetModules();
+    vi.resetModules();
     showInstallBanner.mockReset();
     getExtensionInstallState.mockReset();
   });
@@ -78,11 +76,11 @@ describe('initBeacio derives the per-site "denied" state from getAvailability()'
     setBluetooth({ getAvailability: async () => false });
 
     const { initBeacio } = await import('../../src/detect/index');
-    await initBeacio({ operatorName: 'Example & Co' });
+    await initBeacio({ operatorName: 'Acme Audio' });
 
     expect(showInstallBanner).toHaveBeenCalled();
     const calls = showInstallBanner.mock.calls;
-    const opts = calls[calls.length - 1]?.[0] as { state?: string } | undefined;
+    const opts = calls.at(-1)?.[0] as { state?: string } | undefined;
     expect(opts?.state).toBe('denied');
   });
 
@@ -91,12 +89,12 @@ describe('initBeacio derives the per-site "denied" state from getAvailability()'
     setBluetooth({ getAvailability: async () => true });
 
     const { initBeacio } = await import('../../src/detect/index');
-    await initBeacio({ operatorName: 'Example & Co' });
+    await initBeacio({ operatorName: 'Acme Audio' });
 
     // Control: a truly-available origin keeps the 'active' path; if the banner is
     // shown at all it must NOT claim the origin is denied.
     const calls = showInstallBanner.mock.calls;
-    const opts = calls[calls.length - 1]?.[0] as { state?: string } | undefined;
-    if (opts) expect(opts.state).not.toBe('denied');
+    const opts = calls.at(-1)?.[0] as { state?: string } | undefined;
+    if (opts) {expect(opts.state).not.toBe('denied');}
   });
 });

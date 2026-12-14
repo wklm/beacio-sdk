@@ -1,4 +1,6 @@
-import { describe, expect, it } from '@jest/globals';
+import { describe, expect, it } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import {
   resolveUUID,
   getServiceName,
@@ -13,6 +15,7 @@ import {
   GATT_ASSIGNED_CHARACTERISTICS,
   GATT_ASSIGNED_DESCRIPTORS,
 } from '../src/gatt-registry.generated';
+import { isSdkMirror } from './__testsupport__/sdk-checkout';
 
 const BASE = '-0000-1000-8000-00805f9b34fb';
 
@@ -51,6 +54,37 @@ describe('resolveUUID', () => {
 
   it('expands 8-hex shorthand', () => {
     expect(resolveUUID('0000180d')).toBe('0000180d' + BASE);
+  });
+
+  // `current_time` is BOTH service 0x1805 and characteristic 0x2A2B.
+  // A characteristic argument must prefer the characteristic table, a service
+  // argument the service table; the kind-less call keeps its service-first order.
+  it('resolves a name shared across tables against the requested kind first', () => {
+    expect(resolveUUID('current_time', 'characteristic')).toBe('00002a2b' + BASE);
+    expect(resolveUUID('current_time', 'service')).toBe('00001805' + BASE);
+    expect(resolveUUID('current_time')).toBe('00001805' + BASE);
+  });
+
+  it('applies the kind preference to normalized names too', () => {
+    expect(resolveUUID('currentTime', 'characteristic')).toBe('00002a2b' + BASE);
+    expect(resolveUUID('Current-Time', 'characteristic')).toBe('00002a2b' + BASE);
+    expect(resolveUUID('currentTime', 'service')).toBe('00001805' + BASE);
+  });
+
+  it('a kind is a preference, not a scope — the other table is still a fallback', () => {
+    expect(resolveUUID('battery_level', 'service')).toBe('00002a19' + BASE);
+    expect(resolveUUID('heart_rate', 'characteristic')).toBe('0000180d' + BASE);
+    expect(resolveUUID('180d', 'characteristic')).toBe('0000180d' + BASE);
+    expect(resolveUUID(0x2a_2b, 'service')).toBe('00002a2b' + BASE);
+  });
+
+  it('the typo hint suggests a name from the requested kind first', () => {
+    expect(() => resolveUUID('battery_levl', 'characteristic')).toThrow('Did you mean "battery_level"?');
+    // No name is within edit distance 3 of 'battery', so the prefix fallback picks the
+    // FIRST name starting with it: the requested kind's table is scanned first.
+    expect(() => resolveUUID('battery', 'characteristic')).toThrow('Did you mean "battery_level"?');
+    expect(() => resolveUUID('battery', 'service')).toThrow('Did you mean "battery_service"?');
+    expect(() => resolveUUID('battery')).toThrow('Did you mean "battery_service"?');
   });
 
   it('passes through full 128-bit UUID', () => {
@@ -159,11 +193,11 @@ describe('getDisplayName', () => {
 
 describe('canonicalUUID', () => {
   it('expands a 16-bit alias to a canonical UUID', () => {
-    expect(canonicalUUID(0x180d)).toBe('0000180d' + BASE);
+    expect(canonicalUUID(0x18_0d)).toBe('0000180d' + BASE);
   });
 
   it('expands a 32-bit alias to a canonical UUID', () => {
-    expect(canonicalUUID(0x12345678)).toBe('12345678' + BASE);
+    expect(canonicalUUID(0x12_34_56_78)).toBe('12345678' + BASE);
   });
 
   // IDL: `canonicalUUID([EnforceRange] unsigned long alias)` — [EnforceRange]
@@ -171,7 +205,7 @@ describe('canonicalUUID', () => {
   // not throw.
   it('truncates fractional aliases per [EnforceRange]', () => {
     expect(canonicalUUID(2.5)).toBe('00000002' + BASE);
-    expect(canonicalUUID(0x180d + 0.9)).toBe('0000180d' + BASE);
+    expect(canonicalUUID(0x18_0d + 0.9)).toBe('0000180d' + BASE);
   });
 
   it('converts numeric strings per [EnforceRange] ToNumber', () => {
@@ -184,13 +218,13 @@ describe('canonicalUUID', () => {
   });
 
   it('throws a TypeError on NaN and non-finite aliases', () => {
-    expect(() => canonicalUUID(NaN)).toThrow(TypeError);
+    expect(() => canonicalUUID(Number.NaN)).toThrow(TypeError);
     expect(() => canonicalUUID(Infinity)).toThrow(TypeError);
     expect(() => canonicalUUID('bogus' as unknown as number)).toThrow(TypeError);
   });
 
   it('throws a TypeError on out-of-range aliases', () => {
-    expect(() => canonicalUUID(0x1_0000_0000)).toThrow(/not a valid unsigned long/);
+    expect(() => canonicalUUID(0x1_00_00_00_00)).toThrow(/not a valid unsigned long/);
   });
 
   it('throws a TypeError on negative aliases', () => {
@@ -216,7 +250,7 @@ describe('getDescriptor', () => {
   });
 
   it('resolves a numeric descriptor alias', () => {
-    expect(getDescriptor(0x2902)).toBe('00002902' + BASE);
+    expect(getDescriptor(0x29_02)).toBe('00002902' + BASE);
   });
 
   // §7 valid UUID is lowercase 128-bit only; bare 4/8-hex shorthand is not a
@@ -234,7 +268,7 @@ describe('getDescriptor', () => {
 
 describe('BluetoothUUID namespace', () => {
   it('exposes canonicalUUID', () => {
-    expect(BluetoothUUID.canonicalUUID(0x180d)).toBe('0000180d' + BASE);
+    expect(BluetoothUUID.canonicalUUID(0x18_0d)).toBe('0000180d' + BASE);
   });
 
   it('getService resolves named services', () => {
@@ -242,7 +276,7 @@ describe('BluetoothUUID namespace', () => {
   });
 
   it('getService resolves numeric aliases', () => {
-    expect(BluetoothUUID.getService(0x180d)).toBe('0000180d' + BASE);
+    expect(BluetoothUUID.getService(0x18_0d)).toBe('0000180d' + BASE);
   });
 
   it('getCharacteristic resolves named characteristics', () => {
@@ -304,12 +338,16 @@ describe('BluetoothUUID namespace', () => {
 // ---------------------------------------------------------------------------
 
 describe('GATT assigned-numbers registry coverage', () => {
-  const { readFileSync } = require('node:fs');
-  const { join } = require('node:path');
   const registriesDir = join(__dirname, '..', '..', '..', 'registries');
 
-  function registryEntries(fileName: string): Array<[string, string]> {
-    return (readFileSync(join(registriesDir, fileName), 'utf8') as string)
+  function registryEntries(fileName: string, table: Record<string, number>): Array<[string, string]> {
+    // The mirror ships only the generated tables. Exercise every name there too.
+    if (isSdkMirror) {
+      const entries = Object.entries(table);
+      expect(entries.length).toBeGreaterThan(0);
+      return entries.map(([name, value]) => [name, value.toString(16).padStart(8, '0') + BASE]);
+    }
+    return (readFileSync(join(registriesDir, fileName), 'utf8'))
       .split('\n')
       .filter((line: string) => line !== '' && !line.startsWith('#'))
       .map((line: string) => {
@@ -323,19 +361,19 @@ describe('GATT assigned-numbers registry coverage', () => {
   }
 
   it('resolves every registered service name', () => {
-    for (const [name, uuid] of registryEntries('gatt_assigned_services.txt')) {
+    for (const [name, uuid] of registryEntries('gatt_assigned_services.txt', GATT_ASSIGNED_SERVICES)) {
       expect(BluetoothUUID.getService(name)).toBe(uuid);
     }
   });
 
   it('resolves every registered characteristic name', () => {
-    for (const [name, uuid] of registryEntries('gatt_assigned_characteristics.txt')) {
+    for (const [name, uuid] of registryEntries('gatt_assigned_characteristics.txt', GATT_ASSIGNED_CHARACTERISTICS)) {
       expect(BluetoothUUID.getCharacteristic(name)).toBe(uuid);
     }
   });
 
   it('resolves every registered descriptor name', () => {
-    for (const [name, uuid] of registryEntries('gatt_assigned_descriptors.txt')) {
+    for (const [name, uuid] of registryEntries('gatt_assigned_descriptors.txt', GATT_ASSIGNED_DESCRIPTORS)) {
       expect(BluetoothUUID.getDescriptor(name)).toBe(uuid);
     }
   });
@@ -369,10 +407,10 @@ describe('D2-001 stray .xml registry-key leak (local_east_coordinate / 0x2AB1)',
 
   it('keys the characteristic table on the bare name, not the .xml filename', () => {
     expect(
-      Object.prototype.hasOwnProperty.call(GATT_ASSIGNED_CHARACTERISTICS, 'local_east_coordinate'),
+      Object.hasOwn(GATT_ASSIGNED_CHARACTERISTICS, 'local_east_coordinate'),
     ).toBe(true);
     expect(
-      Object.prototype.hasOwnProperty.call(GATT_ASSIGNED_CHARACTERISTICS, 'local_east_coordinate.xml'),
+      Object.hasOwn(GATT_ASSIGNED_CHARACTERISTICS, 'local_east_coordinate.xml'),
     ).toBe(false);
   });
 
@@ -389,5 +427,27 @@ describe('D2-001 stray .xml registry-key leak (local_east_coordinate / 0x2AB1)',
       ...Object.keys(GATT_ASSIGNED_DESCRIPTORS),
     ].filter((key) => STRAY_SUFFIX_RE.test(key));
     expect(offenders).toEqual([]);
+  });
+});
+
+// The reverse-map comments in uuid.ts say each table maps a UUID to
+// exactly one name (no abbreviation aliases any more). Hold that, so the
+// comment cannot silently go stale again.
+describe('reverse name maps', () => {
+  it.each([
+    ['services', GATT_ASSIGNED_SERVICES, getServiceName],
+    ['characteristics', GATT_ASSIGNED_CHARACTERISTICS, getCharacteristicName],
+  ] as const)('%s: no two names share a UUID, and every name round-trips', (_label, table, reverse) => {
+    const values = Object.values(table);
+    expect(new Set(values).size).toBe(values.length);
+    // Build the UUID from the table value, not resolveUUID(name): a name shared
+    // by both tables (current_time) resolves to the service first.
+    for (const [name, hex] of Object.entries(table)) {
+      expect(reverse(hex.toString(16).padStart(8, '0') + BASE)).toBe(name);
+    }
+  });
+
+  it('the removed SIG abbreviation alias gap resolves to nothing', () => {
+    expect(() => resolveUUID('gap')).toThrow(TypeError);
   });
 });

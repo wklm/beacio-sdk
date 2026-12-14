@@ -32,7 +32,7 @@ interface CatalogEntry {
   /** Short prose/code excerpt surfaced to the caller. */
   snippet: string;
   /** Lowercased match terms (exact-token matches score highest). */
-  keywords: string[];
+  keywords: Array<string>;
   /** Coarse grouping (core, profiles, react, detect, testing, mcp, docs...). */
   category: string;
 }
@@ -46,30 +46,30 @@ interface CatalogEntry {
  * distinct entries rather than being force-merged — merging identity-disjoint
  * rows would not change either tool's results and would muddy the snippets.
  */
-const CATALOG: CatalogEntry[] = [
+const CATALOG: Array<CatalogEntry> = [
   // ── Docs facet (formerly DOC_INDEX) ──────────────────────────────────────
   {
     id: 'docs:quickstart',
     topic: 'Quick Start',
-    url: 'https://beacio.com/docs/quickstart',
+    url: 'https://beacio.com/docs-md/quickstart.md',
     snippet:
-      'Install @beacio/core and add the polyfill to your web app. Works on iOS Safari with the Beacio extension.',
+      'Use navigator.bluetooth in iOS Safari with the beacio extension. SDK install and polyfill are optional.',
     keywords: ['quickstart', 'install', 'setup', 'getting started', 'polyfill', 'auto', 'import'],
     category: 'docs',
   },
   {
     id: 'docs:api-beacio',
     topic: 'API Reference — Beacio class',
-    url: 'https://beacio.com/docs/api#beacio',
+    url: 'https://github.com/wklm/beacio-sdk/blob/main/packages/core/README.md#api',
     snippet:
-      'The Beacio class provides requestDevice, getAvailability, and platform detection. Entry point for all BLE operations.',
+      'The Beacio class provides requestDevice, getAvailability, and platform detection. Optional wrapper around Web Bluetooth.',
     keywords: ['api', 'beacio', 'class', 'requestDevice', 'getAvailability', 'platform', 'reference'],
     category: 'docs',
   },
   {
     id: 'docs:api-device',
     topic: 'API Reference — BeacioDevice class',
-    url: 'https://beacio.com/docs/api#beacio-device',
+    url: 'https://github.com/wklm/beacio-sdk/blob/main/packages/core/README.md#beaciodevice',
     snippet:
       'BeacioDevice wraps BluetoothDevice with connect, disconnect, read, write, subscribe, and notifications methods.',
     keywords: ['api', 'device', 'connect', 'disconnect', 'read', 'write', 'subscribe', 'notifications', 'gatt'],
@@ -78,7 +78,7 @@ const CATALOG: CatalogEntry[] = [
   {
     id: 'docs:api-error',
     topic: 'API Reference — BeacioError',
-    url: 'https://beacio.com/docs/api#beacio-error',
+    url: 'https://github.com/wklm/beacio-sdk/blob/main/packages/core/README.md#beacioerror',
     snippet:
       'BeacioError provides typed error codes (DEVICE_NOT_FOUND, GATT_OPERATION_FAILED, etc.) with recovery suggestions.',
     keywords: ['api', 'error', 'beacioerror', 'code', 'suggestion', 'handle', 'catch'],
@@ -87,7 +87,7 @@ const CATALOG: CatalogEntry[] = [
   {
     id: 'docs:react',
     topic: 'React SDK',
-    url: 'https://beacio.com/docs/react',
+    url: 'https://github.com/wklm/beacio-sdk/blob/main/packages/react-sdk/README.md#hooks',
     snippet:
       '@beacio/react provides BeacioProvider, useBeacio, useDevice, useNotifications hooks, and ready-made UI components.',
     keywords: ['react', 'hooks', 'provider', 'useBeacio', 'useDevice', 'useNotifications', 'component', 'jsx', 'tsx'],
@@ -96,7 +96,7 @@ const CATALOG: CatalogEntry[] = [
   {
     id: 'docs:profiles',
     topic: 'Typed Profiles',
-    url: 'https://beacio.com/docs/profiles',
+    url: 'https://github.com/wklm/beacio-sdk/blob/main/packages/core/src/profiles/index.ts',
     snippet:
       '@beacio/core/profiles ships HeartRateProfile, BatteryProfile, DeviceInfoProfile plus defineProfile for custom BLE profiles.',
     keywords: ['profiles', 'heart rate', 'battery', 'device info', 'defineProfile', 'typed', 'parsing', 'hr', 'bpm'],
@@ -105,28 +105,45 @@ const CATALOG: CatalogEntry[] = [
   {
     id: 'docs:detect',
     topic: 'iOS Detection & Install Banner',
-    url: 'https://beacio.com/docs/detect',
+    url: 'https://beacio.com/docs.md#optional-sdk',
     snippet:
-      '@beacio/core/detect adds an automatic install banner on iOS Safari when the Beacio extension is not installed.',
+      'Use initBeacio from @beacio/core/detect for optional setup help on a public, shareable page. A private page should use a plain setup link.',
     keywords: ['detect', 'ios', 'safari', 'banner', 'install', 'extension', 'initBeacio', 'window.beacioIOS'],
     category: 'docs',
   },
   {
     id: 'docs:errors',
     topic: 'Error Codes & Troubleshooting',
-    url: 'https://beacio.com/docs/errors',
+    url: 'https://github.com/wklm/beacio-sdk/blob/main/packages/core/README.md#error-handling',
     snippet:
-      'Complete reference of BeacioError codes: BLUETOOTH_UNAVAILABLE, EXTENSION_NOT_INSTALLED, DEVICE_NOT_FOUND, and more with fixes.',
+      'See the beacio://errors reference for SDK error codes including BLUETOOTH_UNAVAILABLE, EXTENSION_NOT_INSTALLED, DEVICE_NOT_FOUND, and more with fixes.',
     keywords: ['errors', 'troubleshoot', 'debug', 'fix', 'not working', 'disconnect', 'permission', 'timeout'],
     category: 'docs',
   },
   {
     id: 'docs:user-gesture',
     topic: 'User Gesture Requirement',
-    url: 'https://beacio.com/docs/quickstart#user-gesture',
+    url: 'https://beacio.com/docs-md/quickstart.md',
     snippet:
       'requestDevice() MUST be called from a user gesture (click/tap). Never call it from useEffect, setTimeout, or page load on iOS Safari.',
     keywords: ['gesture', 'click', 'tap', 'user', 'securityerror', 'useEffect', 'page load', 'button'],
+    category: 'docs',
+  },
+
+  {
+    id: 'docs:background',
+    topic: 'Background BLE features',
+    url: 'https://beacio.com/docs-md/premium.md',
+    snippet: 'Keep a link while hidden, register alerts or run a bounded program. Check the website pass and offer Stop.',
+    keywords: ['background', 'backgroundSync', 'alerts', 'beacons', 'programs', 'declareProgram'],
+    category: 'docs',
+  },
+  {
+    id: 'docs:peripheral',
+    topic: 'Peripheral mode',
+    url: 'https://beacio.com/docs-md/premium.md',
+    snippet: 'Advertise a GATT service from the phone. Check the website pass and companion app. Skip the chooser.',
+    keywords: ['peripheral', 'advertise', 'advertising', 'subscriber', 'addService'],
     category: 'docs',
   },
 
@@ -134,7 +151,7 @@ const CATALOG: CatalogEntry[] = [
   {
     id: 'ex:core-beacio',
     file: 'packages/core/src/beacio.ts',
-    line: 42,
+    line: 151,
     snippet: 'class Beacio { requestDevice(opts) { ... } getAvailability() { ... } }',
     category: 'core',
     keywords: ['beacio', 'class', 'requestDevice', 'getAvailability', 'core', 'entry point'],
@@ -142,7 +159,7 @@ const CATALOG: CatalogEntry[] = [
   {
     id: 'ex:core-device',
     file: 'packages/core/src/device.ts',
-    line: 1,
+    line: 71,
     snippet: 'class BeacioDevice { connect() disconnect() read() write() subscribe() }',
     category: 'core',
     keywords: ['device', 'connect', 'disconnect', 'read', 'write', 'subscribe', 'gatt'],
@@ -150,7 +167,7 @@ const CATALOG: CatalogEntry[] = [
   {
     id: 'ex:core-errors',
     file: 'packages/core/src/errors.ts',
-    line: 1,
+    line: 88,
     snippet: 'class BeacioError { code: BeacioErrorCode; suggestion: string; static from() }',
     category: 'core',
     keywords: ['error', 'beacioerror', 'code', 'suggestion', 'from', 'handle'],
@@ -158,15 +175,15 @@ const CATALOG: CatalogEntry[] = [
   {
     id: 'ex:core-uuids',
     file: 'packages/core/src/uuid.ts',
-    line: 392,
-    snippet: 'resolveUUID(name) getServiceName(uuid) getCharacteristicName(uuid)',
+    line: 151,
+    snippet: 'resolveUUID(name, kind?) getServiceName(uuid) getCharacteristicName(uuid)',
     category: 'core',
     keywords: ['uuid', 'resolve', 'service', 'characteristic', 'name', 'lookup'],
   },
   {
     id: 'ex:profiles-heart-rate',
     file: 'packages/core/src/profiles/heart-rate.ts',
-    line: 1,
+    line: 69,
     snippet: 'class HeartRateProfile extends BaseProfile { onHeartRate(cb) readSensorLocation() }',
     category: 'profiles',
     keywords: ['heart rate', 'profile', 'bpm', 'sensor', 'hr', 'health'],
@@ -174,7 +191,7 @@ const CATALOG: CatalogEntry[] = [
   {
     id: 'ex:profiles-battery',
     file: 'packages/core/src/profiles/battery.ts',
-    line: 1,
+    line: 31,
     snippet: 'class BatteryProfile extends BaseProfile { readLevel() onLevelChange(cb) }',
     category: 'profiles',
     keywords: ['battery', 'profile', 'level', 'power', 'percent'],
@@ -182,7 +199,7 @@ const CATALOG: CatalogEntry[] = [
   {
     id: 'ex:profiles-device-info',
     file: 'packages/core/src/profiles/device-info.ts',
-    line: 1,
+    line: 56,
     snippet: 'class DeviceInfoProfile extends BaseProfile { readAll() readManufacturerName() }',
     category: 'profiles',
     keywords: ['device info', 'profile', 'manufacturer', 'serial', 'firmware', 'model'],
@@ -190,7 +207,7 @@ const CATALOG: CatalogEntry[] = [
   {
     id: 'ex:profiles-define',
     file: 'packages/core/src/profiles/base.ts',
-    line: 271,
+    line: 272,
     snippet: 'defineProfile({ name, service, characteristics }) -> Profile class',
     category: 'profiles',
     keywords: ['defineProfile', 'custom', 'profile', 'define', 'create', 'build'],
@@ -198,39 +215,39 @@ const CATALOG: CatalogEntry[] = [
   {
     id: 'ex:react-provider',
     file: 'packages/react-sdk/src/core/BeacioProvider.tsx',
-    line: 47,
-    snippet: 'BeacioProvider config={{ apiKey, operatorName, autoConnect }}',
+    line: 77,
+    snippet: 'BeacioProvider config={{ installPrompt, operatorName, startOnboardingUrl, appStoreUrl }} ble?',
     category: 'react',
-    keywords: ['react', 'provider', 'beacioprovider', 'apiKey', 'config'],
+    keywords: ['react', 'provider', 'beacioprovider', 'installPrompt', 'config'],
   },
   {
     id: 'ex:detect-index',
     file: 'packages/core/src/detect/index.ts',
-    line: 1,
-    snippet: 'initBeacio({ key }) detectBeacio() -> { installed, version }',
+    line: 200,
+    snippet: 'initBeacio({ operatorName }) on public pages. isExtensionInstalled() returns a promise and can include an inactive extension.',
     category: 'detect',
     keywords: ['detect', 'ios', 'safari', 'banner', 'initBeacio', 'install'],
   },
   {
     id: 'ex:mcp-server',
     file: 'packages/mcp/src/server.ts',
-    line: 24,
-    snippet: 'buildServer(opts): McpServer — registers tools with telemetry wrapper',
+    line: 26,
+    snippet: 'buildServer(opts): McpServer — registers the tools the flags select',
     category: 'mcp',
-    keywords: ['mcp', 'server', 'tool', 'register', 'telemetry', 'buildserver'],
+    keywords: ['mcp', 'server', 'tool', 'register', 'flags', 'buildserver'],
   },
   {
     id: 'ex:mcp-install-plan',
     file: 'packages/mcp/src/tools/install-plan.ts',
-    line: 45,
-    snippet: 'runInstallPlan({ framework, package_manager, include_premium? }) -> steps, snippet, token',
+    line: 81,
+    snippet: 'runInstallPlan({ framework?, package_manager?, intent?, include_ios_extras? }) -> steps, code_snippet, actions, capabilities',
     category: 'mcp',
     keywords: ['install', 'plan', 'framework', 'package manager', 'mcp tool'],
   },
   {
     id: 'ex:mcp-example',
     file: 'packages/mcp/src/tools/example.ts',
-    line: 22,
+    line: 45,
     snippet: 'runExample({ profile }) -> code, html, preconditions, spec_citations',
     category: 'mcp',
     keywords: ['example', 'code', 'snippet', 'profile', 'mcp tool', 'copy-paste'],
@@ -238,12 +255,12 @@ const CATALOG: CatalogEntry[] = [
 ];
 
 /** Entries exposing the docs facet (topic + url), in catalog order. */
-export const DOC_ENTRIES: CatalogEntry[] = CATALOG.filter(
+export const DOC_ENTRIES: Array<CatalogEntry> = CATALOG.filter(
   (e) => e.topic !== undefined && e.url !== undefined,
 );
 
 /** Entries exposing the examples facet (file + line), in catalog order. */
-export const EXAMPLE_ENTRIES: CatalogEntry[] = CATALOG.filter(
+export const EXAMPLE_ENTRIES: Array<CatalogEntry> = CATALOG.filter(
   (e) => e.file !== undefined && e.line !== undefined,
 );
 
@@ -263,7 +280,7 @@ export const EXAMPLE_ENTRIES: CatalogEntry[] = CATALOG.filter(
 function scoreEntry(
   entry: CatalogEntry,
   query: string,
-  queryTokens: string[],
+  queryTokens: Array<string>,
   intent: CatalogIntent,
 ): number {
   let score = 0;
@@ -274,13 +291,13 @@ function scoreEntry(
       `${topic} ${entry.snippet} ${entry.keywords.join(' ')}`.toLowerCase();
 
     for (const token of queryTokens) {
-      if (topic.toLowerCase().includes(token)) score += 10;
-      if (entry.keywords.some((k) => k.toLowerCase() === token)) score += 8;
-      if (entryText.includes(token)) score += 3;
+      if (topic.toLowerCase().includes(token)) {score += 10;}
+      if (entry.keywords.some((k) => k.toLowerCase() === token)) {score += 8;}
+      if (entryText.includes(token)) {score += 3;}
     }
 
-    if (topic.toLowerCase() === query) score += 20;
-    if (entryText === query) score += 15;
+    if (topic.toLowerCase() === query) {score += 20;}
+    if (entryText === query) {score += 15;}
     return score;
   }
 
@@ -290,14 +307,14 @@ function scoreEntry(
     `${file} ${entry.snippet} ${entry.keywords.join(' ')}`.toLowerCase();
 
   for (const token of queryTokens) {
-    if (entry.keywords.some((k) => k.toLowerCase() === token)) score += 10;
-    if (file.toLowerCase().includes(token)) score += 5;
-    if (entry.snippet.toLowerCase().includes(token)) score += 5;
-    if (entry.category.toLowerCase() === token) score += 8;
-    if (entryText.includes(token)) score += 2;
+    if (entry.keywords.some((k) => k.toLowerCase() === token)) {score += 10;}
+    if (file.toLowerCase().includes(token)) {score += 5;}
+    if (entry.snippet.toLowerCase().includes(token)) {score += 5;}
+    if (entry.category.toLowerCase() === token) {score += 8;}
+    if (entryText.includes(token)) {score += 2;}
   }
 
-  if (file.toLowerCase() === query) score += 20;
+  if (file.toLowerCase() === query) {score += 20;}
   return score;
 }
 
@@ -307,7 +324,7 @@ function scoreEntry(
  * for ties, matching the original tools' behavior).
  */
 export function rankCatalog(
-  entries: CatalogEntry[],
+  entries: Array<CatalogEntry>,
   rawQuery: string,
   intent: CatalogIntent,
 ): Array<{ entry: CatalogEntry; score: number }> {

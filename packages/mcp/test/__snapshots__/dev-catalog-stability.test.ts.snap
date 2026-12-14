@@ -35,6 +35,7 @@ exports[`dev catalog ranking stability — find_examples > top-5 order is stable
 exports[`dev catalog ranking stability — find_examples > top-5 order is stable for: "detect ios" 1`] = `
 [
   "packages/core/src/detect/index.ts",
+  "packages/mcp/src/tools/install-plan.ts",
 ]
 `;
 
@@ -43,7 +44,6 @@ exports[`dev catalog ranking stability — find_examples > top-5 order is stable
   "packages/core/src/device.ts",
   "packages/core/src/profiles/device-info.ts",
   "packages/core/src/beacio.ts",
-  "packages/react-sdk/src/core/BeacioProvider.tsx",
 ]
 `;
 
@@ -87,6 +87,7 @@ exports[`dev catalog ranking stability — find_examples > top-5 order is stable
 [
   "packages/mcp/src/tools/install-plan.ts",
   "packages/core/src/detect/index.ts",
+  "packages/react-sdk/src/core/BeacioProvider.tsx",
 ]
 `;
 

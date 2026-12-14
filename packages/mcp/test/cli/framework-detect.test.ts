@@ -4,10 +4,10 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { detectFramework } from '../../src/cli/utils/framework-detect.js';
 
-// Framework detection must classify a vendored-jQuery static-HTML
+// REQ-SDK-04 AC#2: framework detection must classify a vendored-jQuery static-HTML
 // app — WITH or WITHOUT a package.json — as 'html' with a resolved entryFile.
-// A typical brownfield app is exactly this shape: a static jQuery site whose entry HTML lives
-// under app/index.html, optionally carrying a package.json with no framework dep.
+// A typical integrating site is exactly this shape: a static jQuery site whose entry HTML
+// lives under app/index.html, optionally carrying a package.json with no framework dep.
 
 function scaffold(files: Record<string, string>): string {
   const dir = mkdtempSync(join(tmpdir(), 'fd-detect-'));
@@ -38,14 +38,14 @@ describe('framework-detect — vendored-jQuery static HTML (AC#2)', () => {
   });
 
   it('classifies a vendored-jQuery app WITH a package.json (no framework dep) as html with a resolved entry', () => {
-    // Brownfield-shaped: a package.json that lists jQuery (a vendored library, not a
+    // Static-site-shaped: a package.json that lists jQuery (a vendored library, not a
     // framework) and an entry HTML that lives under app/index.html — NOT at the
     // repo root. Today the detector returns { framework: 'generic', entryFile: null }
-    // for this layout, which would make `beacio migrate` no-op on a real brownfield repo.
+    // for this layout, which would make `beacio migrate` no-op on a real integrator repo.
     withDir(
       {
         'package.json': JSON.stringify({
-          name: 'example-web-app',
+          name: 'static-web-app',
           dependencies: { jquery: '3.4.1' },
         }),
         'app/index.html': '<html><head></head><body><script src="js/main.js"></script></body></html>',

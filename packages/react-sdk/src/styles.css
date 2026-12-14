@@ -12,69 +12,23 @@
  * Shared tokens
  * ------------------------------------------------------------------------- */
 :root {
-  --beacio-color-connected: #22c55e;
-  --beacio-color-connecting: #f59e0b;
-  --beacio-color-disconnected: #ef4444;
-  --beacio-color-idle: #6b7280;
-  --beacio-color-primary: #3b82f6;
-  --beacio-color-primary-hover: #2563eb;
-  --beacio-color-danger: #ef4444;
-  --beacio-color-danger-hover: #dc2626;
+  --beacio-color-primary: #006edb;
+  --beacio-color-primary-hover: #0062cc;
+  --beacio-color-danger: #d70015;
+  --beacio-color-danger-hover: #a50011;
   --beacio-color-bg: #ffffff;
-  --beacio-color-bg-subtle: #f9fafb;
-  --beacio-color-border: #e5e7eb;
-  --beacio-color-text: #111827;
-  --beacio-color-text-muted: #6b7280;
-  --beacio-font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-  --beacio-radius: 8px;
+  --beacio-color-bg-subtle: #f2f2f7;
+  --beacio-color-border: #d1d1d6;
+  --beacio-color-text: #1d1d1f;
+  --beacio-color-text-muted: #636366;
+  --beacio-font-family: -apple-system, BlinkMacSystemFont, "SF Pro", system-ui, sans-serif;
+  --beacio-font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --beacio-radius: 10px;
   --beacio-spacing-xs: 4px;
   --beacio-spacing-sm: 8px;
   --beacio-spacing-md: 12px;
   --beacio-spacing-lg: 16px;
   --beacio-spacing-xl: 24px;
-}
-
-/* ---------------------------------------------------------------------------
- * ConnectionStatus
- * ------------------------------------------------------------------------- */
-[data-beacio-status] {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--beacio-spacing-sm);
-  font-family: var(--beacio-font-family);
-  font-size: 14px;
-  color: var(--beacio-color-text);
-}
-
-[data-beacio-status-indicator] {
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-  flex-shrink: 0;
-}
-
-[data-beacio-state="connected"] > [data-beacio-status-indicator] {
-  background-color: var(--beacio-color-connected);
-  box-shadow: 0 0 4px var(--beacio-color-connected);
-}
-
-[data-beacio-state="connecting"] > [data-beacio-status-indicator],
-[data-beacio-state="disconnecting"] > [data-beacio-status-indicator] {
-  background-color: var(--beacio-color-connecting);
-  animation: beacio-pulse 1.2s ease-in-out infinite;
-}
-
-[data-beacio-state="disconnected"] > [data-beacio-status-indicator] {
-  background-color: var(--beacio-color-disconnected);
-}
-
-[data-beacio-status-label] {
-  text-transform: capitalize;
-}
-
-@keyframes beacio-pulse {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.4; }
 }
 
 /* ---------------------------------------------------------------------------
@@ -100,11 +54,6 @@
   margin: 0;
   font-size: 18px;
   font-weight: 600;
-}
-
-[data-beacio-scanner-status] {
-  font-size: 13px;
-  color: var(--beacio-color-text-muted);
 }
 
 [data-beacio-scanner-controls] {
@@ -166,11 +115,19 @@
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: var(--beacio-spacing-xs);
+  border: 1px solid var(--beacio-color-border);
+  border-radius: var(--beacio-radius);
+  overflow: hidden;
+  background: var(--beacio-color-bg);
 }
 
 [data-beacio-device] {
   list-style: none;
+  border-bottom: 1px solid var(--beacio-color-border);
+}
+
+[data-beacio-device]:last-child {
+  border-bottom: none;
 }
 
 [data-beacio-device-button] {
@@ -178,28 +135,30 @@
   align-items: center;
   justify-content: space-between;
   width: 100%;
-  padding: var(--beacio-spacing-md);
-  border: 1px solid var(--beacio-color-border);
-  border-radius: var(--beacio-radius);
-  background: var(--beacio-color-bg);
+  padding: var(--beacio-spacing-md) var(--beacio-spacing-lg);
+  border: none;
+  border-radius: 0;
+  background: transparent;
   cursor: pointer;
   text-align: left;
-  transition: border-color 0.15s ease, background-color 0.15s ease;
+  transition: background-color 0.15s ease;
+}
+
+[data-beacio-device-button]:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 2px var(--beacio-color-primary);
 }
 
 [data-beacio-device-button]:hover {
-  border-color: var(--beacio-color-primary);
   background: var(--beacio-color-bg-subtle);
 }
 
 [data-beacio-device][data-beacio-state="connected"] [data-beacio-device-button] {
-  border-color: var(--beacio-color-connected);
-  background: #f0fdf4;
+  background: rgba(52, 199, 89, 0.08);
 }
 
 [data-beacio-device][data-beacio-state="connecting"] [data-beacio-device-button] {
-  border-color: var(--beacio-color-connecting);
-  background: #fffbeb;
+  background: rgba(255, 149, 0, 0.08);
 }
 
 [data-beacio-device-info] {
@@ -216,13 +175,14 @@
 [data-beacio-device-id] {
   font-size: 12px;
   color: var(--beacio-color-text-muted);
-  font-family: monospace;
+  font-family: var(--beacio-font-mono);
+  font-variant-numeric: tabular-nums;
 }
 
 [data-beacio-device-status] {
   font-size: 12px;
   font-weight: 500;
-  color: var(--beacio-color-connected);
+  color: var(--beacio-color-text);
 }
 
 [data-beacio-scanner-empty] {
@@ -237,6 +197,11 @@
   justify-content: center;
   gap: var(--beacio-spacing-sm);
   margin-bottom: var(--beacio-spacing-md);
+}
+
+@keyframes beacio-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.4; }
 }
 
 [data-beacio-scanner-animation] .pulse {
@@ -307,8 +272,8 @@
 }
 
 [data-beacio-explorer-controls] .connection-button.connecting {
-  background: var(--beacio-color-connecting);
-  color: #fff;
+  background: var(--beacio-color-bg-subtle);
+  color: var(--beacio-color-text-muted);
   cursor: wait;
 }
 
@@ -334,12 +299,6 @@
 
 [data-beacio-services-container] {
   margin-top: var(--beacio-spacing-md);
-}
-
-[data-beacio-services-summary] {
-  font-size: 13px;
-  color: var(--beacio-color-text-muted);
-  margin-bottom: var(--beacio-spacing-sm);
 }
 
 [data-beacio-service-list] {
@@ -422,24 +381,12 @@
 /* ---------------------------------------------------------------------------
  * InstallationWizard
  * ------------------------------------------------------------------------- */
-[data-beacio-wizard] {
-  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, sans-serif;
-}
-
 [data-beacio-wizard-action] {
   transition: background-color 0.15s ease, transform 0.1s ease;
 }
 
 [data-beacio-wizard-action]:active {
   transform: scale(0.98);
-}
-
-[data-beacio-wizard-dismiss] {
-  transition: color 0.15s ease;
-}
-
-[data-beacio-wizard-dismiss]:hover {
-  color: #636366;
 }
 
 /* ---------------------------------------------------------------------------
@@ -464,5 +411,22 @@
   [data-beacio-scanner-controls],
   [data-beacio-explorer-controls] {
     flex-wrap: wrap;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-beacio-scanner-animation] .pulse {
+    animation: none;
+  }
+
+  [data-beacio-scanner-controls] button,
+  [data-beacio-device-button],
+  [data-beacio-explorer-controls] button,
+  [data-beacio-wizard-action] {
+    transition: none;
+  }
+
+  [data-beacio-wizard-action]:active {
+    transform: none;
   }
 }

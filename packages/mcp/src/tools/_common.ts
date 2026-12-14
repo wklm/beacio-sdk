@@ -1,3 +1,4 @@
+import type { Problem } from '../errors.js';
 /**
  * Shared tool types + data loaders.
  *
@@ -17,7 +18,7 @@ export interface ToolDefinition<TInput, TOutput> {
 }
 
 export class ToolInputError extends Error {
-  constructor(message: string) {
+  constructor(readonly code: Problem, message: string) {
     super(message);
     this.name = 'ToolInputError';
   }

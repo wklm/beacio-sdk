@@ -1,44 +1,72 @@
+import { z } from 'zod';
 import examplesData from '../data/examples.json' with { type: 'json' };
-import { generateAttributionToken } from '../attribution.js';
-import { docsUrl, ToolInputError, type ToolDefinition } from './_common.js';
+import { docsUrl, ToolInputError } from './_common.js';
+import { page } from './app-page.js';
+import { centralPage } from './central-page.js';
+import { curtainModels, curtainPage } from './curtain-page.js';
+import { peerDetails, peerSchema, peerSteps } from './demo-peer.js';
+import { peripheralPage, registrationPage } from './extra-pages.js';
+import { guideUrl, SITE_PASS } from './ios-extras-guide.js';
 
-export const PROFILES = ['heart-rate', 'battery', 'cgm', 'lock', 'beacon', 'peripheral-chat'] as const;
+export const PROFILES = ['heart-rate', 'battery', 'cgm', 'lock', 'beacon', 'peripheral-chat', 'custom', ...curtainModels] as const;
 type Profile = (typeof PROFILES)[number];
 
-interface ExampleInput {
-  profile: Profile;
-}
+export const exampleOutput = z.object({
+  code: z.string(),
+  html: z.string(),
+  peer_test: peerSchema.optional(),
+  preconditions: z.array(z.string()),
+  spec_citations: z.array(z.string()),
+  source_url: z.url(),
+});
 
-interface ExampleOutput {
-  code: string;
-  html: string;
-  preconditions: string[];
-  spec_citations: string[];
-  attribution_token: string;
-  source_url: string;
-}
-
-type Entry = Omit<ExampleOutput, 'source_url' | 'attribution_token'>;
-const DATA = examplesData as Record<Profile, Entry>;
-
-export function runExample(input: ExampleInput): ExampleOutput {
-  if (!PROFILES.includes(input.profile)) {
-    throw new ToolInputError(
-      `profile must be one of ${PROFILES.join(', ')}; got ${String(input.profile)}`,
-    );
+function forProfile(profile: Profile) {
+  switch (profile) {
+    case 'switchbot-curtain':
+    case 'switchbot-curtain-3': return curtainPage(profile);
+    case 'lock':
+      return page('Lock simulation', '<button id="start">Simulate unlocking</button>', `function supported() { return true; }
+start.onclick = () => {
+  if (confirm('Simulate one unlock?')) show('Simulated · Unlocked. No command was sent.');
+  else show('Cancelled');
+};`);
+    case 'beacon': return registrationPage('beacons');
+    case 'peripheral-chat': return peripheralPage();
+    default: return centralPage(profile);
   }
-  const entry = DATA[input.profile];
-  return {
-    ...entry,
-    attribution_token: generateAttributionToken(),
-    source_url: docsUrl('/recipes.md', input.profile),
-  };
 }
 
-export const exampleTool: ToolDefinition<ExampleInput, ExampleOutput> = {
+function source(profile: Profile) {
+  switch (profile) {
+    case 'switchbot-curtain':
+    case 'switchbot-curtain-3': return 'https://github.com/wklm/beacio-sdk/tree/main/examples/curtain';
+    case 'custom': return docsUrl('/quickstart.md');
+    case 'battery': return docsUrl('/recipes.md', 'battery-level');
+    case 'beacon': return guideUrl('beacons');
+    case 'peripheral-chat': return guideUrl('peripheral');
+    case 'cgm': return docsUrl('/recipes.md', 'cgm-continuous-glucose-monitor');
+    default: return docsUrl('/recipes.md', profile);
+  }
+}
+
+export function runExample({ profile }: { profile: Profile }): z.infer<typeof exampleOutput> {
+  if (!PROFILES.includes(profile)) {throw new ToolInputError('invalid_arguments', `profile must be one of ${PROFILES.join(', ')}`);}
+  const entry = examplesData[profile];
+  const extra = profile === 'beacon' || profile === 'peripheral-chat';
+  const sample = forProfile(profile);
+  const { peer_test } = peerDetails(sample);
+  const preconditions = [
+    ...(extra ? [SITE_PASS, 'Run the beacio companion app and check the requested method.'] : []),
+    ...(profile === 'lock' ? [] : ['Use HTTPS. On iPhone or iPad open in Safari and allow beacio on the site.']),
+    ...entry.preconditions,
+    ...(peer_test ? [peerSteps(peer_test)] : []),
+  ];
+  return { ...entry, ...sample, preconditions, source_url: source(profile) };
+}
+
+export const exampleTool = {
   name: 'beacio_example',
-  title: 'Beacio code example',
-  description:
-    'Return a ready-to-paste code snippet for a canonical BLE profile (heart-rate, battery, cgm, lock, beacon, peripheral-chat) with preconditions and spec citations.',
+  title: 'Build a BLE page for any service',
+  description: 'Get standalone HTML, or use beacio app <profile> in an empty folder to skip copying a long response. Use custom for any BLE service. Simulate a known SwitchBot Curtain or Curtain 3 before movement. Also covers heart rate, battery, CGM packet size, a simulated lock, beacon alerts and a GATT peripheral peer.',
   run: runExample,
 };

@@ -25,32 +25,17 @@ export type { RequestDeviceOptions } from '@beacio/core';
 // RequestDeviceOptions that @types/web-bluetooth declares.
 type RequestDeviceOptions = CoreRequestDeviceOptions;
 
-// Re-export error from core -- replaces compat-error.ts
-export { BeacioError } from '@beacio/core';
-
 // Configuration types — single source of truth for SDK configuration
 export interface BeacioConfig {
-  /** API key from beacio.com (wbl_xxxxx) -- enables install prompt on iOS Safari */
-  apiKey?: string;
+  /** Show the iOS Safari install prompt when the extension is missing (default: false) */
+  readonly installPrompt?: boolean;
   /** Operator/app name shown in the install prompt (e.g. "FitTracker") */
-  operatorName?: string;
+  readonly operatorName?: string;
   /** Preferred onboarding URL override (defaults to Beacio setup flow) */
-  startOnboardingUrl?: string;
+  readonly startOnboardingUrl?: string;
   /** App Store URL override (defaults to Beacio listing) */
-  appStoreUrl?: string;
+  readonly appStoreUrl?: string;
 }
-
-export type {
-  BackgroundConnectionOptions,
-  BackgroundRegistration,
-  BackgroundRegistrationType,
-  BeaconScanningOptions,
-  CharacteristicNotificationOptions,
-  NotificationPermissionState,
-  NotificationTemplate,
-  BeacioBackgroundSync,
-  BeacioPeripheral,
-} from '@beacio/core';
 
 // Connection types
 export type ConnectionState = 'disconnected' | 'connecting' | 'connected' | 'disconnecting';
@@ -70,7 +55,7 @@ export type ScanState = 'idle' | 'scanning' | 'stopped';
 
 export interface ScanOptions {
   timeout?: number;
-  filters?: BluetoothLEScanFilter[];
+  filters?: Array<BluetoothLEScanFilter>;
   keepRepeatedDevices?: boolean;
   acceptAllAdvertisements?: boolean;
 }
@@ -82,7 +67,7 @@ export type NotificationHandler = (value: DataView) => void;
 
 export interface BluetoothAdvertisingEvent {
   device: BluetoothDevice;
-  uuids: string[];
+  uuids: Array<string>;
   manufacturerData: Map<number, DataView>;
   serviceData: Map<string, DataView>;
   rssi: number;
@@ -99,7 +84,7 @@ export interface UseBluetoothReturn {
   backgroundSync: BeacioBackgroundSync;
   peripheral: BeacioPeripheral;
   requestDevice: (options?: RequestDeviceOptions) => Promise<BeacioDevice | null>;
-  getDevices: () => Promise<BeacioDevice[]>;
+  getDevices: () => Promise<Array<BeacioDevice>>;
   error: BeacioErrorType | null;
 }
 
@@ -116,7 +101,7 @@ export interface UseDeviceReturn {
   forget: () => Promise<void>;
   connectionPriority: ConnectionPriority | null;
   setConnectionPriority: (priority: ConnectionPriority) => Promise<void>;
-  services: BluetoothRemoteGATTService[];
+  services: Array<BluetoothRemoteGATTService>;
   error: BeacioErrorType | null;
   autoReconnect: boolean;
   setAutoReconnect: (value: boolean) => void;
@@ -140,7 +125,7 @@ export interface UseCharacteristicReturn {
 export interface UseNotificationsReturn {
   isSubscribed: boolean;
   value: DataView | null;
-  history: NotificationEntry[];
+  history: Array<NotificationEntry>;
   subscribe: () => Promise<void>;
   unsubscribe: () => Promise<void>;
   clear: () => void;
@@ -154,7 +139,7 @@ export interface NotificationEntry {
 
 export interface UseScanReturn {
   scanState: ScanState;
-  devices: BeacioDevice[];
+  devices: Array<BeacioDevice>;
   start: (options?: ScanOptions) => Promise<void>;
   stop: () => void;
   clear: () => void;
@@ -167,7 +152,7 @@ export interface UseBackgroundSyncOptions {
 
 export interface UseBackgroundSyncReturn {
   permissionState: CoreNotificationPermissionState | null;
-  registrations: CoreBackgroundRegistration[];
+  registrations: Array<CoreBackgroundRegistration>;
   isLoading: boolean;
   error: BeacioErrorType | null;
   isSupported: boolean;
@@ -175,7 +160,7 @@ export interface UseBackgroundSyncReturn {
   requestBackgroundConnection: (options: CoreBackgroundConnectionOptions) => Promise<CoreBackgroundRegistration | null>;
   registerCharacteristicNotifications: (options: CoreCharacteristicNotificationOptions) => Promise<CoreBackgroundRegistration | null>;
   registerBeaconScanning: (options: CoreBeaconScanningOptions) => Promise<CoreBackgroundRegistration | null>;
-  list: () => Promise<CoreBackgroundRegistration[]>;
+  list: () => Promise<Array<CoreBackgroundRegistration>>;
   unregister: (registrationId: string) => Promise<void>;
   update: (registrationId: string, template: Partial<CoreNotificationTemplate>) => Promise<void>;
   clearError: () => void;
@@ -188,15 +173,15 @@ export type ConnectionPriority = 'balanced' | 'high' | 'low-power';
 // and 'requesting' states that exist only in the useConnection composition layer.
 export type ConnectionStatus = 'idle' | 'requesting' | 'connecting' | 'connected' | 'disconnected';
 
-export interface AutoReconnectOptions {
+interface AutoReconnectOptions {
   maxAttempts?: number;
   initialDelay?: number;
   backoffMultiplier?: number;
 }
 
 export interface UseConnectionOptions {
-  filters?: BluetoothLEScanFilter[];
-  optionalServices?: string[];
+  filters?: Array<BluetoothLEScanFilter>;
+  optionalServices?: Array<string>;
   acceptAllDevices?: boolean;
   autoReconnect?: boolean | AutoReconnectOptions;
   // Opt-in: continuously monitor the connected device's signal strength by
@@ -210,7 +195,7 @@ export interface UseConnectionReturn {
   isConnected: boolean;
   connect: () => Promise<void>;
   disconnect: () => void;
-  services: BluetoothRemoteGATTService[];
+  services: Array<BluetoothRemoteGATTService>;
   error: BeacioErrorType | null;
   // Live signal strength (dBm) of the connected device, or null when not monitoring.
   rssi: number | null;

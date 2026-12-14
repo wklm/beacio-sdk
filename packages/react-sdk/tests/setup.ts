@@ -1,5 +1,6 @@
-import '@testing-library/jest-dom';
-import { TextEncoder, TextDecoder } from 'util';
+import '@testing-library/jest-dom/vitest';
+import { TextEncoder, TextDecoder } from 'node:util';
+import { rearmActRecorder, suiteConsoleError, takeActWarnings } from './helpers/act-warnings';
 
 // Add TextEncoder/TextDecoder to global
 (global as { TextEncoder: typeof TextEncoder; TextDecoder: typeof TextDecoder }).TextEncoder = TextEncoder;
@@ -8,12 +9,12 @@ import { TextEncoder, TextDecoder } from 'util';
 // Mock Web Bluetooth API
 const mockBluetooth = {
   __beacio: true, // Marker for ExtensionDetector.isInstalled()
-  getAvailability: jest.fn().mockResolvedValue(true),
-  requestDevice: jest.fn(),
-  getDevices: jest.fn().mockResolvedValue([]),
-  addEventListener: jest.fn(),
-  removeEventListener: jest.fn(),
-  requestLEScan: jest.fn()
+  getAvailability: vi.fn().mockResolvedValue(true),
+  requestDevice: vi.fn(),
+  getDevices: vi.fn().mockResolvedValue([]),
+  addEventListener: vi.fn(),
+  removeEventListener: vi.fn(),
+  requestLEScan: vi.fn()
 };
 
 // Mock BluetoothDevice
@@ -21,11 +22,11 @@ class MockBluetoothDevice {
   id = 'mock-device-id';
   name = 'Mock Device';
   gatt?: MockBluetoothRemoteGATTServer;
-  watchAdvertisements = jest.fn();
-  unwatchAdvertisements = jest.fn();
-  addEventListener = jest.fn();
-  removeEventListener = jest.fn();
-  forget = jest.fn();
+  watchAdvertisements = vi.fn();
+  unwatchAdvertisements = vi.fn();
+  addEventListener = vi.fn();
+  removeEventListener = vi.fn();
+  forget = vi.fn();
 }
 
 // Mock BluetoothRemoteGATTServer
@@ -37,10 +38,10 @@ class MockBluetoothRemoteGATTServer {
     this.device = device;
   }
   
-  connect = jest.fn().mockResolvedValue(this);
-  disconnect = jest.fn();
-  getPrimaryService = jest.fn();
-  getPrimaryServices = jest.fn();
+  connect = vi.fn().mockResolvedValue(this);
+  disconnect = vi.fn();
+  getPrimaryService = vi.fn();
+  getPrimaryServices = vi.fn();
 }
 
 // Mock BluetoothRemoteGATTService
@@ -53,12 +54,12 @@ class MockBluetoothRemoteGATTService {
     this.device = device;
   }
   
-  getCharacteristic = jest.fn();
-  getCharacteristics = jest.fn();
-  getIncludedService = jest.fn();
-  getIncludedServices = jest.fn();
-  addEventListener = jest.fn();
-  removeEventListener = jest.fn();
+  getCharacteristic = vi.fn();
+  getCharacteristics = vi.fn();
+  getIncludedService = vi.fn();
+  getIncludedServices = vi.fn();
+  addEventListener = vi.fn();
+  removeEventListener = vi.fn();
 }
 
 // Mock BluetoothRemoteGATTCharacteristic
@@ -82,16 +83,16 @@ class MockBluetoothRemoteGATTCharacteristic {
     this.service = service;
   }
   
-  readValue = jest.fn();
-  writeValue = jest.fn();
-  writeValueWithResponse = jest.fn();
-  writeValueWithoutResponse = jest.fn();
-  startNotifications = jest.fn().mockResolvedValue(this);
-  stopNotifications = jest.fn().mockResolvedValue(this);
-  addEventListener = jest.fn();
-  removeEventListener = jest.fn();
-  getDescriptor = jest.fn();
-  getDescriptors = jest.fn();
+  readValue = vi.fn();
+  writeValue = vi.fn();
+  writeValueWithResponse = vi.fn();
+  writeValueWithoutResponse = vi.fn();
+  startNotifications = vi.fn().mockResolvedValue(this);
+  stopNotifications = vi.fn().mockResolvedValue(this);
+  addEventListener = vi.fn();
+  removeEventListener = vi.fn();
+  getDescriptor = vi.fn();
+  getDescriptors = vi.fn();
 }
 
 // Expose mocks globally
@@ -101,19 +102,21 @@ Object.defineProperty(global.navigator, 'bluetooth', {
   configurable: true
 });
 
-(global as { BluetoothDevice: typeof MockBluetoothDevice; BluetoothRemoteGATTServer: typeof MockBluetoothRemoteGATTServer; BluetoothRemoteGATTService: typeof MockBluetoothRemoteGATTService; BluetoothRemoteGATTCharacteristic: typeof MockBluetoothRemoteGATTCharacteristic }).BluetoothDevice = MockBluetoothDevice;
-(global as { BluetoothDevice: typeof MockBluetoothDevice; BluetoothRemoteGATTServer: typeof MockBluetoothRemoteGATTServer; BluetoothRemoteGATTService: typeof MockBluetoothRemoteGATTService; BluetoothRemoteGATTCharacteristic: typeof MockBluetoothRemoteGATTCharacteristic }).BluetoothRemoteGATTServer = MockBluetoothRemoteGATTServer;
-(global as { BluetoothDevice: typeof MockBluetoothDevice; BluetoothRemoteGATTServer: typeof MockBluetoothRemoteGATTServer; BluetoothRemoteGATTService: typeof MockBluetoothRemoteGATTService; BluetoothRemoteGATTCharacteristic: typeof MockBluetoothRemoteGATTCharacteristic }).BluetoothRemoteGATTService = MockBluetoothRemoteGATTService;
-(global as { BluetoothDevice: typeof MockBluetoothDevice; BluetoothRemoteGATTServer: typeof MockBluetoothRemoteGATTServer; BluetoothRemoteGATTService: typeof MockBluetoothRemoteGATTService; BluetoothRemoteGATTCharacteristic: typeof MockBluetoothRemoteGATTCharacteristic }).BluetoothRemoteGATTCharacteristic = MockBluetoothRemoteGATTCharacteristic;
+Object.assign(globalThis, { BluetoothDevice: MockBluetoothDevice });
+Object.assign(globalThis, { BluetoothRemoteGATTServer: MockBluetoothRemoteGATTServer });
+Object.assign(globalThis, { BluetoothRemoteGATTService: MockBluetoothRemoteGATTService });
+Object.assign(globalThis, { BluetoothRemoteGATTCharacteristic: MockBluetoothRemoteGATTCharacteristic });
 
 // Keep console.log for debugging during development
 // Comment out when tests are passing
+// console.error stays silent but records act() warnings; the
+// afterEach below fails the test that logged one (see ./helpers/act-warnings).
 global.console = {
   ...console,
-  error: jest.fn(),
-  warn: jest.fn(),
-  // log: jest.fn(),  // Keep console.log active for debugging
-  debug: jest.fn()
+  error: suiteConsoleError,
+  warn: vi.fn(),
+  // log: vi.fn(),  // Keep console.log active for debugging
+  debug: vi.fn()
 };
 
 // Mark as secure context for Web Bluetooth
@@ -125,6 +128,11 @@ Object.defineProperty(window, 'isSecureContext', {
 
 // Reset mocks before each test
 beforeEach(() => {
+  // Start every test with the act() recorder armed. A test that
+  // switched it off already failed in the previous afterEach.
+  global.console.error = suiteConsoleError;
+  rearmActRecorder();
+
   // Reset Bluetooth API mocks to defaults
   mockBluetooth.getAvailability.mockResolvedValue(true);
   mockBluetooth.requestDevice.mockReset();
@@ -136,5 +144,23 @@ beforeEach(() => {
 
 // Cleanup after each test
 afterEach(() => {
-  jest.clearAllMocks();
+  // No update may escape act(). A warning logged between two tests
+  // (by an update that outlived the previous one) is reported by the next.
+  // Taken before clearAllMocks(), so console.error's call history is merged in;
+  // throws if the test switched the recorder off (see ./helpers/act-warnings).
+  let actWarnings: Array<string>;
+  try {
+    actWarnings = takeActWarnings();
+  } finally {
+    // Re-arm for the gap before the next test and for afterAll below.
+    global.console.error = suiteConsoleError;
+    rearmActRecorder();
+    vi.clearAllMocks();
+  }
+  expect(actWarnings).toEqual([]);
+});
+
+// An update that escapes act() after the file's last test.
+afterAll(() => {
+  expect(takeActWarnings()).toEqual([]);
 });

@@ -1,6 +1,6 @@
 {
   "name": "@beacio/react",
-  "version": "2.1.0",
+  "version": "2.2.4",
   "description": "React hooks for Bluetooth Low Energy \u2014 useDevice, useScan, useProfile. Real-time BLE data in React",
   "main": "dist/index.js",
   "module": "dist/index.mjs",
@@ -23,35 +23,30 @@
     "AGENTS.md"
   ],
   "scripts": {
-    "build": "tsup",
-    "test": "jest",
-    "test:coverage": "jest --coverage",
-    "test:watch": "jest --watch",
-    "typecheck": "tsc --noEmit",
-    "lint": "eslint src/**/*.{ts,tsx}",
-    "prepublishOnly": "npm run build && npm run typecheck"
+    "build": "tsdown",
+    "test": "vitest run",
+    "test:coverage": "vitest run --coverage",
+    "test:watch": "vitest",
+    "typecheck": "tsc --noEmit && tsc -p tests/tsconfig.json",
+    "prepublishOnly": "npm run build && npm run typecheck && node ../../scripts/ci/local/npm-prepublish-check.mjs --self"
   },
   "peerDependencies": {
-    "@beacio/core": "^2.1.0",
+    "@beacio/core": "^2.2.4",
     "react": ">=16.8.0",
     "react-dom": ">=16.8.0"
   },
   "devDependencies": {
-    "@testing-library/dom": "^10.4.1",
-    "@testing-library/jest-dom": "^7.0.0",
-    "@testing-library/react": "^16.3.0",
-    "@types/jest": "^30.0.0",
-    "@types/react": "^19.2.18",
-    "@types/react-dom": "^19.2.4",
-    "@types/web-bluetooth": "^0.0.21",
-    "jest": "^30.4.2",
-    "jest-environment-jsdom": "^30.4.1",
-    "react": "^19.2.7",
-    "react-dom": "^19.2.8",
-    "ts-jest": "^29.4.12",
-    "tsup": "^8.0.0",
-    "typescript": "npm:@typescript/typescript6@^6.0.2",
-    "typescript-native": "npm:typescript@^7.0.2"
+    "@testing-library/dom": "^10.4.2",
+    "@testing-library/jest-dom": "^8.0.0",
+    "@testing-library/react": "^16.3.3",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@types/web-bluetooth": "^0.0.22",
+    "react": "^19.3.0",
+    "react-dom": "^19.3.1",
+    "typescript": "7.1.0-dev.20261130.1",
+    "tsdown": "0.23.7",
+    "vitest": "5.1.2"
   },
   "keywords": [
     "bluetooth",

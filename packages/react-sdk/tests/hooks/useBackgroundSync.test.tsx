@@ -1,46 +1,47 @@
 import React from 'react';
-import { renderHook, act, waitFor } from '@testing-library/react';
+import { renderHook, act } from '@testing-library/react';
 import { BeacioProvider } from '../../src/core/BeacioProvider';
 import { useBackgroundSync } from '../../src/hooks/useBackgroundSync';
 import { BeacioError } from '@beacio/core';
 import type { BackgroundRegistration, NotificationPermissionState } from '@beacio/core';
+import { renderHookSettled } from '../helpers/settle';
 
 function makeRegistration(overrides: Partial<BackgroundRegistration> = {}): BackgroundRegistration {
   return {
     id: 'reg-1',
     type: 'connection',
     createdAt: Date.now(),
-    unregister: jest.fn().mockResolvedValue(undefined),
-    update: jest.fn().mockResolvedValue(undefined),
+    unregister: vi.fn().mockResolvedValue(undefined),
+    update: vi.fn().mockResolvedValue(undefined),
     ...overrides,
   };
 }
 
 function makeMockBackgroundSync() {
   return {
-    requestPermission: jest.fn<Promise<NotificationPermissionState>, []>().mockResolvedValue('granted'),
-    requestBackgroundConnection: jest.fn<Promise<BackgroundRegistration>, [object]>().mockResolvedValue(makeRegistration()),
-    registerCharacteristicNotifications: jest.fn<Promise<BackgroundRegistration>, [object]>().mockResolvedValue(
+    requestPermission: vi.fn<(...args: []) => Promise<NotificationPermissionState>>().mockResolvedValue('granted'),
+    requestBackgroundConnection: vi.fn<(...args: [object]) => Promise<BackgroundRegistration>>().mockResolvedValue(makeRegistration()),
+    registerCharacteristicNotifications: vi.fn<(...args: [object]) => Promise<BackgroundRegistration>>().mockResolvedValue(
       makeRegistration({ id: 'reg-notif', type: 'characteristic-notification' }),
     ),
-    registerBeaconScanning: jest.fn<Promise<BackgroundRegistration>, [object]>().mockResolvedValue(
+    registerBeaconScanning: vi.fn<(...args: [object]) => Promise<BackgroundRegistration>>().mockResolvedValue(
       makeRegistration({ id: 'reg-beacon', type: 'beacon-scan' }),
     ),
-    getRegistrations: jest.fn<Promise<BackgroundRegistration[]>, []>().mockResolvedValue([]),
-    unregister: jest.fn<Promise<void>, [string]>().mockResolvedValue(undefined),
-    update: jest.fn<Promise<void>, [string, object]>().mockResolvedValue(undefined),
-    destroy: jest.fn(),
-    connect: jest.fn<Promise<BackgroundRegistration>, [object]>().mockResolvedValue(makeRegistration()),
-    subscribe: jest.fn<Promise<BackgroundRegistration>, [object]>().mockResolvedValue(makeRegistration()),
-    scan: jest.fn<Promise<BackgroundRegistration>, [object]>().mockResolvedValue(makeRegistration()),
-    list: jest.fn<Promise<BackgroundRegistration[]>, []>().mockResolvedValue([]),
+    getRegistrations: vi.fn<(...args: []) => Promise<Array<BackgroundRegistration>>>().mockResolvedValue([]),
+    unregister: vi.fn<(...args: [string]) => Promise<void>>().mockResolvedValue(undefined),
+    update: vi.fn<(...args: [string, object]) => Promise<void>>().mockResolvedValue(undefined),
+    destroy: vi.fn(),
+    connect: vi.fn<(...args: [object]) => Promise<BackgroundRegistration>>().mockResolvedValue(makeRegistration()),
+    subscribe: vi.fn<(...args: [object]) => Promise<BackgroundRegistration>>().mockResolvedValue(makeRegistration()),
+    scan: vi.fn<(...args: [object]) => Promise<BackgroundRegistration>>().mockResolvedValue(makeRegistration()),
+    list: vi.fn<(...args: []) => Promise<Array<BackgroundRegistration>>>().mockResolvedValue([]),
   };
 }
 
 function installSafariExtensionRuntime(backgroundSync: ReturnType<typeof makeMockBackgroundSync>) {
   Object.defineProperty(navigator, 'beacio', {
     value: {
-      ...((navigator as { bluetooth?: Record<string, object> }).bluetooth ?? {}),
+      ...(navigator.bluetooth ?? {}),
       __beacio: true,
       backgroundSync,
     },
@@ -58,7 +59,7 @@ describe('useBackgroundSync Hook', () => {
   );
 
   beforeEach(() => {
-    jest.clearAllMocks();
+    vi.clearAllMocks();
     originalBeacio = (navigator as { beacio?: object }).beacio;
     mockBackgroundSync = makeMockBackgroundSync();
     installSafariExtensionRuntime(mockBackgroundSync);
@@ -72,8 +73,8 @@ describe('useBackgroundSync Hook', () => {
     });
   });
 
-  it('returns the expected default state', () => {
-    const { result } = renderHook(() => useBackgroundSync(), { wrapper });
+  it('returns the expected default state', async () => {
+    const { result } = await renderHookSettled(() => useBackgroundSync(), { wrapper });
 
     expect(result.current.permissionState).toBeNull();
     expect(result.current.registrations).toEqual([]);
@@ -164,7 +165,7 @@ describe('useBackgroundSync Hook', () => {
     mockBackgroundSync.getRegistrations.mockResolvedValue(registrations);
     const { result } = renderHook(() => useBackgroundSync(), { wrapper });
 
-    let listed: BackgroundRegistration[] = [];
+    let listed: Array<BackgroundRegistration> = [];
     await act(async () => {
       listed = await result.current.list();
     });
@@ -243,11 +244,9 @@ describe('useBackgroundSync Hook', () => {
   it('auto-fetches registrations on mount when requested', async () => {
     mockBackgroundSync.getRegistrations.mockResolvedValue([makeRegistration({ id: 'auto-1' })]);
 
-    const { result } = renderHook(() => useBackgroundSync({ autoFetch: true }), { wrapper });
+    const { result } = await renderHookSettled(() => useBackgroundSync({ autoFetch: true }), { wrapper });
 
-    await waitFor(() => {
-      expect(result.current.registrations).toHaveLength(1);
-    });
+    expect(result.current.registrations).toHaveLength(1);
 
     expect(result.current.registrations[0]?.id).toBe('auto-1');
     expect(mockBackgroundSync.getRegistrations).toHaveBeenCalledTimes(1);
@@ -290,29 +289,6 @@ describe('useBackgroundSync Hook', () => {
 
     expect(mockBackgroundSync.unregister).not.toHaveBeenCalled();
     expect(mockBackgroundSync.destroy).not.toHaveBeenCalled();
-  });
-
-  it('guards setState calls after unmount', async () => {
-    let resolvePermission!: (value: NotificationPermissionState) => void;
-    mockBackgroundSync.requestPermission.mockImplementation(
-      () => new Promise<NotificationPermissionState>((resolve) => {
-        resolvePermission = resolve;
-      }),
-    );
-
-    const { result, unmount } = renderHook(() => useBackgroundSync(), { wrapper });
-    let permissionPromise: Promise<NotificationPermissionState | null>;
-
-    act(() => {
-      permissionPromise = result.current.requestPermission();
-    });
-
-    unmount();
-
-    await act(async () => {
-      resolvePermission('granted');
-      await permissionPromise!;
-    });
   });
 
   it('tracks isLoading during async operations', async () => {

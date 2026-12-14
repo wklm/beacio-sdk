@@ -1,4 +1,4 @@
-import { useState, useCallback, useMemo, useEffect, useRef } from 'react';
+import { useState, useCallback, useMemo, useEffect, useLayoutEffect, useRef } from 'react';
 import { BeacioError } from '@beacio/core';
 import type { BeacioDevice } from '@beacio/core';
 import { useBluetooth } from './useBluetooth';
@@ -10,6 +10,10 @@ import type {
   ConnectionOptions,
   BluetoothAdvertisingEvent,
 } from '../types';
+
+// useLayoutEffect on the client; useEffect on the server, where layout effects
+// never run and React before 19 warns about them.
+const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 
 /**
  * All-in-one hook for single-device Bluetooth connections.
@@ -52,10 +56,36 @@ export function useConnection(options: UseConnectionOptions = {}): UseConnection
   // AIDEV-NOTE: 'requesting' is a local-only status covering the browser device picker
   // dialog period. It is not part of useDevice's ConnectionState.
   const [isRequesting, setIsRequesting] = useState(false);
+  // connect() reads "picker open" from this ref, not from
+  // isRequesting, which it sets. Keyed on isRequesting, connect() changed
+  // identity on every call, so an effect keyed on connect() re-ran it: a
+  // cancelled picker (requestDevice() -> null) flipped isRequesting back and
+  // the effect opened the picker again, forever. The ref also stops a double
+  // click from opening two pickers before the first re-render.
+  const isRequestingRef = useRef(false);
+  // connect() reads the picker options through this ref, not from
+  // options.filters / options.optionalServices deps. Callers usually pass
+  // them inline (useConnection({ filters: [...] })), which is a new array on
+  // every render, so connect() changed identity on every status render and
+  // an effect keyed on it reopened the picker after a cancel. Synced in a
+  // layout effect, so an uncommitted render never writes it and it is current
+  // before any passive effect (a child's included) can call connect().
+  const requestOptionsRef = useRef({
+    filters: options.filters,
+    optionalServices: options.optionalServices,
+    acceptAllDevices: options.acceptAllDevices,
+  });
+  useIsomorphicLayoutEffect(() => {
+    requestOptionsRef.current = {
+      filters: options.filters,
+      optionalServices: options.optionalServices,
+      acceptAllDevices: options.acceptAllDevices,
+    };
+  }, [options.filters, options.optionalServices, options.acceptAllDevices]);
 
   // Derive ConnectionOptions from UseConnectionOptions for useDevice
   const connectionOptions = useMemo((): ConnectionOptions | undefined => {
-    if (options.autoReconnect === undefined) return undefined;
+    if (options.autoReconnect === undefined) {return undefined;}
 
     if (typeof options.autoReconnect === 'boolean') {
       return { autoReconnect: options.autoReconnect };
@@ -79,13 +109,26 @@ export function useConnection(options: UseConnectionOptions = {}): UseConnection
     connect: deviceConnect,
     disconnect: deviceDisconnect,
   } = useDevice(selectedDevice, connectionOptions);
+  // connect() reads the selected device and useDevice's connect
+  // through refs, so selecting a device (or disconnect() clearing it) does not
+  // re-key connect() and re-run effects keyed on it (after a disconnect such
+  // an effect would reopen the picker). selectedDeviceRef is written next to
+  // every setSelectedDevice(), so a connect() right after disconnect() in the
+  // same handler already sees null. deviceConnectRef follows useDevice's
+  // per-device connect in a layout effect, which runs before any passive
+  // effect (a child's included) can call connect().
+  const selectedDeviceRef = useRef<BeacioDevice | null>(null);
+  const deviceConnectRef = useRef(deviceConnect);
+  useIsomorphicLayoutEffect(() => {
+    deviceConnectRef.current = deviceConnect;
+  }, [deviceConnect]);
   const pendingConnectResolveRef = useRef<(() => void) | null>(null);
   const pendingConnectAfterSelectionRef = useRef(false);
 
   // Composite status: local requesting state takes priority, then useDevice state
   const status: ConnectionStatus = useMemo(() => {
-    if (isRequesting) return 'requesting';
-    if (!selectedDevice) return 'idle';
+    if (isRequesting) {return 'requesting';}
+    if (!selectedDevice) {return 'idle';}
     switch (connectionState) {
       case 'connecting': return 'connecting';
       case 'connected': return 'connected';
@@ -153,7 +196,7 @@ export function useConnection(options: UseConnectionOptions = {}): UseConnection
     rssiStartTokenRef.current = token;
     try {
       await device.watchAdvertisements();
-    } catch (err) {
+    } catch (error_) {
       if (rssiStartTokenRef.current === token) {
         rssiStartTokenRef.current = null;
       }
@@ -162,7 +205,7 @@ export function useConnection(options: UseConnectionOptions = {}): UseConnection
         // expected — do not surface it or overwrite a cleared state.
         return;
       }
-      setError(BeacioError.from(err));
+      setError(BeacioError.from(error_));
       return;
     }
     if (token.cancelled) {
@@ -238,24 +281,26 @@ export function useConnection(options: UseConnectionOptions = {}): UseConnection
   }, []);
 
   const connect = useCallback(async () => {
-    if (isRequesting) {
+    if (isRequestingRef.current) {
       return;
     }
 
-    if (selectedDevice) {
+    if (selectedDeviceRef.current) {
       setError(null);
-      await deviceConnect();
+      await deviceConnectRef.current();
       return;
     }
 
     try {
       setError(null);
+      isRequestingRef.current = true;
       setIsRequesting(true);
 
+      const { filters, optionalServices, acceptAllDevices } = requestOptionsRef.current;
       const device = await requestDevice({
-        filters: options.filters,
-        optionalServices: options.optionalServices,
-        acceptAllDevices: options.acceptAllDevices ?? (!options.filters?.length),
+        filters,
+        optionalServices,
+        acceptAllDevices: acceptAllDevices ?? (!filters?.length),
       });
 
       if (!device) {
@@ -265,29 +310,24 @@ export function useConnection(options: UseConnectionOptions = {}): UseConnection
       await new Promise<void>((resolve) => {
         pendingConnectResolveRef.current = resolve;
         pendingConnectAfterSelectionRef.current = true;
+        selectedDeviceRef.current = device;
         setSelectedDevice(device);
       });
-    } catch (err) {
-      const candidate = BeacioError.from(err);
+    } catch (error_) {
+      const candidate = BeacioError.from(error_);
       if (candidate.code !== 'USER_CANCELLED') {
         setError(candidate);
       }
     } finally {
+      isRequestingRef.current = false;
       setIsRequesting(false);
     }
-  }, [
-    deviceConnect,
-    isRequesting,
-    options.acceptAllDevices,
-    options.filters,
-    options.optionalServices,
-    requestDevice,
-    selectedDevice,
-  ]);
+  }, [requestDevice]);
 
   const disconnect = useCallback(() => {
     stopRssiMonitoring();
     deviceDisconnect();
+    selectedDeviceRef.current = null;
     setSelectedDevice(null);
     setError(null);
   }, [deviceDisconnect, stopRssiMonitoring]);

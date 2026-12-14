@@ -1,0 +1,12 @@
+{
+  "labels": {
+    "docs_url": "Docs URL",
+    "beacio_version": "beacio version",
+    "browser": "Browser and version",
+    "os": "OS and version",
+    "stage": "Stage",
+    "error_code": "Error code",
+    "next_action": "Next action"
+  },
+  "privacy": "Preview locally before sharing. Omit private URLs, device names, identifiers, readings, payloads, user input, credentials, logs and exception text."
+}

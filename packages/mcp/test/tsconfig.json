@@ -1,0 +1,22 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "declaration": false,
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "noEmit": true,
+    "paths": {
+      "@beacio/core": ["../../core/src/index.ts"],
+      "@beacio/core/auto": ["../../core/src/auto.ts"],
+      "@beacio/core/detect": ["../../core/src/detect/index.ts"],
+      "@beacio/core/devices": ["../../core/src/devices/index.ts"],
+      "@beacio/core/profiles": ["../../core/src/profiles/index.ts"],
+      "@beacio/core/testing": ["../../core/src/testing/index.ts"]
+    },
+    "rootDir": "../..",
+    "types": ["node", "vitest/globals", "web-bluetooth"]
+  },
+  "include": ["../src/**/*", "./**/*"],
+  "exclude": ["../node_modules", "../dist"]
+}

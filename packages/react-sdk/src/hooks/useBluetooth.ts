@@ -45,7 +45,11 @@ import type { UseBluetoothReturn, RequestDeviceOptions } from '../types';
  */
 export function useBluetooth(): UseBluetoothReturn {
   const context = useBeacio();
-  const ble = context.core as UseBluetoothReturn['ble'];
+  // Key the wrappers on the provider's stable callbacks, not on the
+  // whole context value, which changes whenever provider state does (a call
+  // that updates devices or error would otherwise re-create them).
+  const { requestDevice: contextRequestDevice, getDevices: contextGetDevices } = context;
+  const ble = context.core;
 
   const isSupported = useMemo(() => ble.isSupported, [ble]);
   const backgroundSync = useMemo(() => ble.backgroundSync, [ble]);
@@ -54,7 +58,7 @@ export function useBluetooth(): UseBluetoothReturn {
   // Wrapper for requestDevice with simplified error handling
   const requestDevice = useCallback(async (options: RequestDeviceOptions = { acceptAllDevices: true }): Promise<BeacioDevice | null> => {
     try {
-      return await context.requestDevice(options);
+      return await contextRequestDevice(options);
     } catch (error) {
       const candidate = BeacioError.from(error);
       if (candidate.code === 'USER_CANCELLED') {
@@ -62,10 +66,10 @@ export function useBluetooth(): UseBluetoothReturn {
       }
       throw error;
     }
-  }, [context]);
+  }, [contextRequestDevice]);
 
   // Wrapper for getDevices
-  const getDevices = useCallback(async () => context.getDevices(), [context]);
+  const getDevices = useCallback(async () => contextGetDevices(), [contextGetDevices]);
 
   return {
     isAvailable: context.isAvailable,

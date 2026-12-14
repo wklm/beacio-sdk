@@ -12,7 +12,7 @@
  * realm/bundle boundary and hand-code bare `beacio:*` literals (they cannot import
  * the const today), so the compile-time guarantee does not reach them. Their
  * anti-drift guard is the static parity test at
- * src/extension/event-name-parity.test.ts, which reads each seam file
+ * src/extension/event-name-parity.test.ts (REQ-SDK-21), which reads each seam file
  * and asserts every literal is a verbatim BEACIO_EVENTS member.
  *
  * This drives initBeacio down the `active` install-state path, which:
@@ -22,7 +22,7 @@
  * dispatched any other namespace would leave the canonical listener silent and
  * fail these assertions.
  */
-import { afterEach, beforeEach, describe, expect, it } from '@jest/globals';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { initBeacio } from '../../src/detect/index';
 
 const IOS_SAFARI_UA =

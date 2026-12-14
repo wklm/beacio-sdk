@@ -71,7 +71,7 @@ export class NotificationManager {
 
   subscribe(service: string, characteristic: string, callback: NotificationCallback, options?: SubscribeOptions): () => void {
     const { unsubscribe, ready } = this.registerNotificationConsumer(service, characteristic, callback);
-    void ready.catch((error) => {
+    void ready.catch((error: unknown) => {
       const normalizedError = BeacioError.from(error);
       try {
         options?.onError?.(normalizedError);
@@ -139,7 +139,7 @@ export class NotificationManager {
       options.maxQueueSize ?? NotificationManager.DEFAULT_NOTIFICATION_QUEUE_SIZE,
     );
     const overflowStrategy = options?.overflowStrategy ?? 'error';
-    const queue: DataView[] = [];
+    const queue: Array<DataView> = [];
     let droppedCount = 0;
     type Resolver = (v: IteratorResult<DataView>) => void;
     type Rejecter = (reason?: Error) => void;
@@ -151,7 +151,7 @@ export class NotificationManager {
     };
 
     const callback: NotificationCallback = (value) => {
-      if (state.failure) return;
+      if (state.failure) {return;}
 
       if (state.resolve) {
         const r = state.resolve;
@@ -221,10 +221,12 @@ export class NotificationManager {
 
     try {
       while (!state.done) {
-        if (state.failure) throw state.failure;
+        if (state.failure) {throw state.failure;}
 
         if (queue.length > 0) {
-          yield queue.shift()!;
+          const next = queue.shift();
+          if (next === undefined) {throw new Error('notification queue was empty');}
+          yield next;
         } else {
           const result = await new Promise<IteratorResult<DataView>>((resolve, reject) => {
             state.resolve = resolve;
@@ -238,7 +240,7 @@ export class NotificationManager {
             const gate = this.deps.getReconnectGate();
             if (gate && !this.deps.isIntentionalDisconnect()) {
               await gate.promise;
-              if (this.deps.isIntentionalDisconnect()) return;
+              if (this.deps.isIntentionalDisconnect()) {return;}
               // After reconnect, recoverSubscriptions() already re-registered
               // our callback. Continue the loop to yield new values.
               continue;
@@ -255,14 +257,14 @@ export class NotificationManager {
       state.done = true;
       await release();
       this.removeFromRecoveryRegistry(key, callback);
-      if (pending) pending({ value: undefined as DataView | undefined, done: true } as IteratorResult<DataView>);
+      if (pending) {pending({ value: undefined as DataView | undefined, done: true } as IteratorResult<DataView>);}
     }
   }
 
   private handleNotification = (event: Event): void => {
     const char = event.target as BluetoothRemoteGATTCharacteristic;
     const value = char.value;
-    if (!value) return;
+    if (!value) {return;}
 
     // Dispatch to all subscribers for this characteristic
     for (const [key, notificationState] of this.notificationStates) {
@@ -310,15 +312,17 @@ export class NotificationManager {
     this.teardownSubscriptions('notification.suspend');
   }
 
-  async recoverSubscriptions(): Promise<void> {
+  async recoverSubscriptions(signal: AbortSignal): Promise<void> {
     const entries = [...this.deps.recoveryRegistry.entries()];
     for (const [key, entry] of entries) {
       try {
         for (const callback of entry.callbacks) {
+          if (signal.aborted) {return;}
           const { ready } = this.registerNotificationConsumer(entry.service, entry.characteristic, callback);
           await ready;
         }
       } catch (error) {
+        if (signal.aborted) {return;}
         // Characteristic may no longer exist after firmware update or
         // service change — remove the stale entry from the registry.
         this.deps.recoveryRegistry.delete(key);
@@ -361,7 +365,7 @@ export class NotificationManager {
 
     const release = (): Promise<void> => {
       const currentState = this.notificationStates.get(charKey);
-      if (!currentState?.callbacks.has(callback)) return Promise.resolve();
+      if (!currentState?.callbacks.has(callback)) {return Promise.resolve();}
 
       currentState.callbacks.delete(callback);
       return this.syncNotificationState(charKey, service, characteristic);
@@ -376,10 +380,10 @@ export class NotificationManager {
 
   private syncNotificationState(serviceKey: string, service: string, characteristic: string): Promise<void> {
     const notificationState = this.notificationStates.get(serviceKey);
-    if (!notificationState) return Promise.resolve();
+    if (!notificationState) {return Promise.resolve();}
 
     const previous = notificationState.reconcilePromise ?? Promise.resolve();
-    const next = previous.catch((error) => {
+    const next = previous.catch((error: unknown) => {
       this.deps.emitError(BeacioError.from(error), {
         operation: 'notification.reconcile',
         service,
@@ -431,10 +435,10 @@ export class NotificationManager {
             return;
           }
 
-          if (notificationState.callbacks.size === 0) continue;
+          if (notificationState.callbacks.size === 0) {continue;}
         }
 
-        if (notificationState.callbacks.size === 0) continue;
+        if (notificationState.callbacks.size === 0) {continue;}
         return;
       }
     });
@@ -454,7 +458,7 @@ export class NotificationManager {
 
   private async deactivateNotificationState(notificationState: NotificationState): Promise<void> {
     this.detachNotificationListener(notificationState);
-    if (!notificationState.nativeActive) return;
+    if (!notificationState.nativeActive) {return;}
 
     notificationState.nativeActive = false;
     await this.stopNotificationsSafely(notificationState.characteristic, {
@@ -463,15 +467,15 @@ export class NotificationManager {
   }
 
   private detachNotificationListener(notificationState: NotificationState): void {
-    if (!notificationState.listenerAttached || !notificationState.characteristic) return;
+    if (!notificationState.listenerAttached || !notificationState.characteristic) {return;}
 
     notificationState.characteristic.removeEventListener('characteristicvaluechanged', this.handleNotification);
     notificationState.listenerAttached = false;
   }
 
   private deleteNotificationStateIfIdle(serviceKey: string, notificationState: NotificationState): void {
-    if (this.notificationStates.get(serviceKey) !== notificationState) return;
-    if (notificationState.callbacks.size > 0 || notificationState.nativeActive || notificationState.reconcilePromise) return;
+    if (this.notificationStates.get(serviceKey) !== notificationState) {return;}
+    if (notificationState.callbacks.size > 0 || notificationState.nativeActive || notificationState.reconcilePromise) {return;}
     this.notificationStates.delete(serviceKey);
   }
 
@@ -486,7 +490,7 @@ export class NotificationManager {
     characteristic: BluetoothRemoteGATTCharacteristic | null,
     context: DeviceErrorContext,
   ): Promise<void> {
-    if (!characteristic) return;
+    if (!characteristic) {return;}
     try {
       await characteristic.stopNotifications();
     } catch (error) {
@@ -494,8 +498,12 @@ export class NotificationManager {
     }
   }
 
+  /**
+   * Notification-state / recovery key `<service uuid>:<characteristic uuid>`, each
+   * resolved as its own kind so it matches BeacioDevice's key.
+   */
   private charKey(service: string, characteristic: string): string {
-    return `${resolveUUID(service)}:${resolveUUID(characteristic)}`;
+    return `${resolveUUID(service, 'service')}:${resolveUUID(characteristic, 'characteristic')}`;
   }
 
   /**
@@ -524,7 +532,7 @@ export class NotificationManager {
     const entry = this.deps.recoveryRegistry.get(key);
     if (entry) {
       entry.callbacks.delete(callback);
-      if (entry.callbacks.size === 0) this.deps.recoveryRegistry.delete(key);
+      if (entry.callbacks.size === 0) {this.deps.recoveryRegistry.delete(key);}
     }
   }
 }

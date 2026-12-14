@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
-import { BeacioError } from '@beacio/core';
+import { BeacioError, isAbortError } from '@beacio/core';
 import type { BeacioDevice } from '@beacio/core';
 
 /**
@@ -69,12 +69,14 @@ export function useProfile<T extends { connect(): Promise<void>; stop(): void }>
   }, [ProfileClass, device]);
 
   const connect = useCallback(async () => {
-    if (!profileRef.current) return;
+    if (!profileRef.current) {return;}
     try {
       setError(null);
       await profileRef.current.connect();
-    } catch (e) {
-      setError(BeacioError.from(e));
+    } catch (error_) {
+      // An AbortError is a cancelled connect (device.disconnect() during it), not an error.
+      if (isAbortError(error_)) {return;}
+      setError(BeacioError.from(error_));
     }
   }, []);
 

@@ -1,5 +1,5 @@
 /**
- * The consolidated CLASSIC browser-auto build.
+ * REQ-SDK-02 (Part A): the consolidated CLASSIC browser-auto build.
  *
  * `@beacio/core/browser-auto` ships ONE classic IIFE (no import/export, runs
  * under a plain non-module <script src=...>) that, on load:
@@ -18,13 +18,13 @@
  * with a clear message until the artifact is built (the gate builds packages
  * before test:packages); a present-but-wrong build FAILS.
  */
-import { afterEach, beforeEach, describe, expect, it } from '@jest/globals';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-// Node builtins via require() (ts-jest emits CommonJS); typed by @types/node
+// Node builtins; typed by @types/node
 // through tests/tsconfig.json.
-const { existsSync, readFileSync } = require('fs');
-const path = require('path');
-const vm = require('vm');
+import { existsSync, readFileSync } from 'node:fs';
+import path from 'node:path';
+import vm from 'node:vm';
 
 const ARTIFACT = path.resolve(__dirname, '..', 'dist', 'browser-auto.global.js');
 
@@ -50,7 +50,7 @@ interface BrowserAutoMockElement {
   remove: () => void;
 }
 
-/** The mock document the IIFE touches (currentScript dataset, body.appendChild capture). */
+/** The mock document the IIFE touches (currentScript dataset, body.append capture). */
 interface BrowserAutoDocument {
   title: string;
   readyState: string;
@@ -60,7 +60,7 @@ interface BrowserAutoDocument {
   removeEventListener: () => void;
   querySelector: () => null;
   createElement: () => BrowserAutoMockElement;
-  body: { appendChild: (el: Node) => void };
+  body: { append: (el: Node) => void; appendChild: (el: Node) => void };
 }
 
 /**
@@ -91,7 +91,7 @@ function runBrowserAuto(opts: {
   // exposes the operator-name dataset + a DOMContentLoaded dispatch hook.
   const listeners: Record<string, Array<() => void>> = {};
   const navigator: Record<string, unknown> = { userAgent: opts.userAgent ?? 'jsdom', permissions: undefined };
-  if (opts.existingBluetooth !== undefined) navigator.bluetooth = opts.existingBluetooth;
+  if (opts.existingBluetooth !== undefined) {navigator.bluetooth = opts.existingBluetooth;}
 
   const currentScript = {
     dataset: opts.operatorName ? { operatorName: opts.operatorName } : {},
@@ -136,7 +136,7 @@ function runBrowserAuto(opts: {
     removeEventListener: () => {},
     querySelector: () => null,
     createElement: () => ({ style: {}, dataset: {}, setAttribute() {}, appendChild() {}, querySelector: () => null, addEventListener() {}, remove() {} }),
-    body: { appendChild() {} },
+    body: { append() {}, appendChild() {} },
   };
   win.document = doc;
 
@@ -153,7 +153,7 @@ function runBrowserAuto(opts: {
   // none of these — pass through the ones jsdom already provides to this test.
   const g = globalThis as unknown as Record<string, unknown>;
   for (const name of ['EventTarget', 'DOMException', 'CustomEvent', 'Event', 'TextEncoder', 'TextDecoder', 'URL']) {
-    if (g[name] !== undefined) win[name] = g[name];
+    if (g[name] !== undefined) {win[name] = g[name];}
   }
   vm.createContext(win);
   vm.runInContext(src, win);
@@ -164,11 +164,11 @@ function runBrowserAuto(opts: {
   return { window: win, navigator, document: doc };
 }
 
-describe('@beacio/core/browser-auto classic IIFE', () => {
+describe('REQ-SDK-02 @beacio/core/browser-auto classic IIFE', () => {
   beforeEach(() => {
     if (!existsSync(ARTIFACT)) {
       throw new Error(
-        `Missing build artifact ${ARTIFACT} — run the core browser-auto tsup build first.`,
+        `Missing build artifact ${ARTIFACT} — run the core browser-auto tsdown build first.`,
       );
     }
   });
@@ -202,7 +202,7 @@ describe('@beacio/core/browser-auto classic IIFE', () => {
   it('auto-shows the install banner on DOMContentLoaded on stock iOS Safari (Bluetooth absent), honoring data-operator-name', async () => {
     let appended: (Node & { id?: string }) | null = null;
     const { window, document } = runBrowserAuto({
-      operatorName: 'EXAMPLE & CO',
+      operatorName: 'ACME AUDIO',
       userAgent: IOS_SAFARI_UA,
       // beacioInstalled (without beacioExtension) => getExtensionInstallState()
       // resolves SYNCHRONOUSLY to 'installed-inactive' (no 2s injection poll),
@@ -210,13 +210,13 @@ describe('@beacio/core/browser-auto classic IIFE', () => {
       documentMarkers: { beacioInstalled: 'true' },
     });
     // Capture the banner element the SDK appends to document.body.
-    document.body.appendChild = (el: Node) => {
+    document.body.append = (el: Node) => {
       appended = el;
     };
     window.__fireDOMContentLoaded!();
     // initBeacio() is async (getExtensionInstallState + maybeShowBanner); let its
     // microtasks settle.
-    await new Promise((r) => setTimeout(r, 0));
+    await new Promise((r) => { setTimeout(r, 0); });
     expect(appended).toBeTruthy();
     expect(appended!.id).toBe('beacio-banner');
   });
@@ -225,11 +225,11 @@ describe('@beacio/core/browser-auto classic IIFE', () => {
     let appended: (Node & { id?: string }) | null = null;
     const native = { requestDevice() {}, getAvailability() {}, getDevices() {} };
     const { window, document } = runBrowserAuto({ existingBluetooth: native, userAgent: IOS_SAFARI_UA });
-    document.body.appendChild = (el: Node) => {
+    document.body.append = (el: Node) => {
       appended = el;
     };
     window.__fireDOMContentLoaded!();
-    await new Promise((r) => setTimeout(r, 0));
+    await new Promise((r) => { setTimeout(r, 0); });
     expect(appended).toBeNull();
   });
 
@@ -258,14 +258,14 @@ describe('@beacio/core/browser-auto classic IIFE', () => {
     });
   });
 
-  // The branded error presenter must be reachable from the SAME
-  // classic global a vanilla site already uses — window.beacioDetect — exactly
+  // REQ-SDK-05: the branded error presenter must be reachable from the SAME
+  // classic global a vanilla-JS site already uses — window.beacioDetect — exactly
   // like showInstallBanner (the demo can call beacioDetect.presentError(error) with
   // NO module setup). The IIFE's globalName attaches this module's re-exports to
   // window.beacioDetect, so the durable contract is that browser-auto.ts re-exports
   // presentError alongside initBeacio/showInstallBanner. Asserted against the TS
   // SOURCE (not the pre-built artifact) so it is deterministic without a rebuild.
-  describe('presentError is on the beacioDetect classic global', () => {
+  describe('REQ-SDK-05: presentError is on the beacioDetect classic global', () => {
     const SOURCE = path.resolve(__dirname, '..', 'src', 'browser-auto.ts');
 
     it('re-exports presentError from the local detect surface (so window.beacioDetect.presentError exists)', () => {

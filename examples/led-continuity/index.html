@@ -63,7 +63,7 @@
   #leftover p { flex: 1; }
   #leftover button { min-width: 76px; height: 44px; border-radius: 10px; }
 
-  /* The lamp: a panel pilot light. It lights only when the LED reports 01. */
+  /* The lamp: a panel indicator light. It lights only when the LED reports 01. */
   .lamp {
     position: relative; width: min(36vw, clamp(96px, 17svh, 150px)); aspect-ratio: 1; margin: 12px auto 0; padding: 7%;
     border-radius: 50%; background: radial-gradient(circle at 50% 30%, var(--bezel-hi), var(--bezel) 70%);
@@ -136,7 +136,8 @@
   footer a { padding: 12px 0; } /* 44 pt tall targets */
   @media (prefers-reduced-motion: reduce) { .lens::after, .lamp::before, .row { transition: none; } }
 </style>
-<script type="module" src="app.js"></script>
+<!-- Keep the version on both module URLs in sync when publishing a change to this page. -->
+<script type="module" src="app.js?v=2.2.4"></script>
 </head>
 <body>
 <main id="app" data-state="disconnected">
@@ -144,11 +145,11 @@
   <p class="lede">Blink a Bluetooth LED, then lock your phone.</p>
 
   <div id="leftover" role="alert">
-    <p><b>A blink program from your last visit is still running.</b> It keeps writing to your LED until you stop it.</p>
+    <p><b>This page saved a blink program from your last visit.</b> Stop checks the registration and leaves the LED in its last state.</p>
     <button id="stop-leftover" class="stop" type="button">Stop</button>
   </div>
 
-  <!-- Not a live region on purpose: announcing a blink every half second would drown VoiceOver. -->
+  <!-- Not a live region on purpose: announcing every blink would drown VoiceOver. -->
   <div class="lamp" id="lamp" role="img" aria-label="LED not connected" data-led="none"><span class="lens"></span></div>
   <p class="readout" aria-hidden="true"><span class="word" id="word">Not connected</span><small id="caption"></small></p>
 
@@ -166,7 +167,7 @@
       <label class="row">
         <input type="radio" name="mode" value="background" id="bg-input" aria-labelledby="bg" aria-describedby="bg-d">
         <b id="bg">Background continuity</b>
-        <span id="bg-d">beacio blinks it, even when locked.</span>
+        <span id="bg-d">beacio can keep blinking after you close Safari, until you tap Stop.</span>
       </label>
     </div>
   </fieldset>
@@ -180,12 +181,12 @@
   <h2>Step by step</h2>
   <ol class="steps" id="steps">
     <li data-step="1"><span class="n">1</span><p class="do">Open the beacio app and leave it running.</p><p class="see">You see the beacio app. Come back here.</p></li>
-    <li data-step="2"><span class="n">2</span><p class="do">Tap Connect and choose your LED.</p><p class="see">You see the lamp say Connected, On or Off.</p></li>
-    <li data-step="3"><span class="n">3</span><p class="do">Pick who keeps it blinking.</p><p class="see">You see your choice ticked.</p></li>
+    <li data-step="2"><span class="n">2</span><p class="do">Tap Connect and choose your LED.</p><p class="see">You see the lamp say Connected, On or Off. Use the emulator or an LED with verified FFF1 commands (01 on, 00 off).</p></li>
+    <li data-step="3"><span class="n">3</span><p class="do">Pick who keeps it blinking.</p><p class="see">You see your choice ticked. Background continuity can keep writing after Safari closes.</p></li>
     <li data-step="4"><span class="n">4</span><p class="do">Tap Start blinking.</p><p class="see">You see the LED and the lamp blink.</p></li>
     <li data-step="5"><span class="n">5</span><p class="do">Leave Safari or lock the phone.</p><p class="see">Watch the LED. Foreground only: it slows, then stops. Background continuity: it keeps blinking every 2 s.</p></li>
     <li data-step="6"><span class="n">6</span><p class="do">Come back to this page.</p><p class="see">You see the lamp catch up, still blinking.</p></li>
-    <li data-step="7"><span class="n">7</span><p class="do">Tap Stop.</p><p class="see">You see the LED turn off if connected. Leaving the page never stops a background program.</p></li>
+    <li data-step="7"><span class="n">7</span><p class="do">Tap Stop.</p><p class="see">You see the LED turn off on the original connection. Leaving the page never stops a background program.</p></li>
   </ol>
 
   <h2>Who does what</h2>
@@ -225,12 +226,12 @@
   <h2>Why the page alone stops</h2>
   <figure>
 <svg class="pic" viewBox="0 0 360 146" role="img" aria-labelledby="timeline-title" font-family="-apple-system, system-ui, sans-serif" font-size="11">
-<title id="timeline-title">Timeline: when the page is hidden, its own timer slows down and then pauses, while the beacio program keeps the same rhythm, 2 seconds on and 2 seconds off.</title>
+<title id="timeline-title">Timeline: while the page is visible, the page and the beacio program blink alike, 2 seconds on and 2 seconds off. When the page is hidden, its own timer slows down and then pauses, while the beacio program keeps the same rhythm.</title>
 <rect x="115" y="18" width="243" height="110" rx="8" fill="currentColor" fill-opacity=".08"/>
 <g style="fill:var(--muted,#5A6774)">
 <text x="8" y="12">page visible</text>
 <text x="121" y="12">page hidden or phone locked</text>
-<text x="8" y="76">every 0.5 s</text>
+<text x="8" y="76">every 2 s</text>
 <text x="128" y="76">slows</text>
 <text x="230" y="76">then pauses</text>
 <text x="29.5" y="140" text-anchor="middle">2 s on</text>
@@ -241,8 +242,8 @@
 <text x="8" y="36">Foreground only: the page’s timer</text>
 <text x="8" y="98">Background continuity: beacio’s program</text>
 </g>
-<path d="M8 44v16M18.75 44v16M29.5 44v16M40.25 44v16M51 44v16M61.75 44v16M72.5 44v16M83.25 44v16M94 44v16M104.75 44v16M137 44v16M169.25 44v16M212.25 44v16" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
-<path d="M232 52H352" stroke-width="2" stroke-linecap="round" stroke-dasharray="1 6" style="stroke:var(--muted,#5A6774)"/>
+<path d="M8 60V44H51V60H94V44H158V60H222V44H232" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>
+<path d="M232 44H352" stroke-width="2" stroke-linecap="round" stroke-dasharray="1 6" style="stroke:var(--muted,#5A6774)"/>
 <path d="M8 122V106H51V122H94V106H137V122H180V106H223V122H266V106H309V122H352V106" fill="none" stroke-width="2" stroke-linejoin="round" style="stroke:var(--signal,#1746B5)"/>
 </svg>
     <figcaption>A sketch, not a measurement: how soon Safari slows and pauses a hidden page varies.</figcaption>
@@ -252,7 +253,8 @@
   <ul class="facts">
     <li><b>2 s on, 2 s off.</b> 2000 ms is the time between commands and beacio’s current minimum, not an iOS limit.
       A faster program is rejected, not slowed down.</li>
-    <li><b>Coming back doesn’t stop it.</b> Only Stop does: it unregisters the program, then the page sends off if it is connected.</li>
+    <li><b>Use one tab.</b> Pages on this site share one background connection. This page saves device and registration IDs here to check before Stop. After reload, Stop sends no off command.</li>
+    <li><b>Can’t verify Stop?</b> Check this site’s background settings in beacio. Use those settings if you ran another app here or changed tabs.</li>
     <li><b>Best effort.</b> If iOS ends the beacio app or the Bluetooth link drops, blinks can be late or missed.</li>
     <li><b>Twice is fine.</b> While beacio runs, a notified value can arrive twice. The lamp shows the value, so it stays right.</li>
   </ul>

@@ -1,0 +1,19 @@
+{
+  "protocol": "Start with the model’s protocol guide or vendor SDK. Check open-source integrations and their licences before reuse. Try the [read-only finder](https://beacio.com/docs-md/identify-bluetooth-device.md), then inspect services locally with a phone BLE inspector. Ask for the user’s spec if needed. If authentication or encryption is required, pause writes until the supported flow works.",
+  "consent": "Start read-only. Confirm actuator writes per device and connection session. Reset consent on disconnect, reload, target change or revocation. Confirm every critical write and approve persistent actions separately. Never automate firmware or bypass vendor authentication.",
+  "phone": "Prefer a private or existing HTTPS preview. Otherwise, if beacio share is listed, review the static build and ask before opening a temporary public tunnel. Anyone with the link can read the files until you stop it. Keep it running for the test. Without an approved host, return the bundle and report phone access as blocked. Ask separately before publishing.",
+  "commands": {
+    "--help": "2.2.2",
+    "init": "2.2.2",
+    "migrate": "2.2.2",
+    "check": "2.2.2",
+    "--json": "2.2.4",
+    "app": "2.2.4",
+    "devices": "2.2.4",
+    "guide": "2.2.4",
+    "init --agents": "2.2.4",
+    "preview": "2.2.4",
+    "share": "2.2.4",
+    "report": "2.2.4"
+  }
+}

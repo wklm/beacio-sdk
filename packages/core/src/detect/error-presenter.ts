@@ -1,10 +1,10 @@
 /**
- * @beacio/detect#presentError
+ * @beacio/detect#presentError — REQ-SDK-05
  *
  * A drop-in, framework-free branded ERROR presenter. The polished branded surface
  * already exists for the INSTALL prompt (banner.ts); this is its sibling for the
- * FAILURE path. A vanilla-JS site uses raw `navigator.bluetooth`
- * across many call sites and will not rewrite them — so the worst surface,
+ * FAILURE path. A vanilla-JS site often uses raw `navigator.bluetooth`
+ * across hundreds of call sites and will not rewrite them — so the worst surface,
  * a blocking, stack-leaking `window.alert()`, is converted into a non-blocking,
  * dismissible, recovery-oriented card with a ~1-line edit:
  *
@@ -28,7 +28,7 @@
  *  - Identical errors fired in a short window are coalesced to ONE card (defends
  *    against the backgrounded alert-storm).
  *  - All user-visible strings are overridable via a copy/locale object
- *    (PresentErrorOptions.strings) — the i18n seam the shared locale pack converges on; the
+ *    (PresentErrorOptions.strings) — the i18n seam REQ-SDK-07 converges on; the
  *    `lang` field selects a built-in pack (German shipped), and `strings`
  *    deep-merges over it. English defaults apply when neither is supplied (no
  *    regression). The per-code copy + dismiss/retry come from the SAME shared
@@ -39,12 +39,18 @@
 // The ONE error taxonomy: the code union, the retriable set (a retriable card
 // shows a retry affordance), the classifier for raw DOMExceptions, and the
 // native-message sanitiser. A leaf module by design — it pulls in neither
-// BeacioError nor the SUGGESTIONS table nor withRetry, so the zero-config
+// BeacioError nor the SUGGESTIONS table nor the retry loop, so the zero-config
 // browser-auto drop-in stays inside its gzip budget.
-import { classifyThrown, RETRIABLE_CODES, sanitizeNativeMessage, type BeacioErrorCode } from '../error-taxonomy';
-// The shared localized-string seam (same module the install banner
+import { classifyThrown, RETRIABLE_CODES, sanitizeNativeMessage } from '../error-taxonomy';
+import type { BeacioErrorCode } from '../error-taxonomy';
+// REQ-SDK-07: the shared localized-string seam (same module the install banner
 // consumes).
-import { type DeepPartial, EN_STRINGS, type ErrorStrings, type LocaleStrings, resolveStrings } from './i18n';
+import { EN_STRINGS, resolveStrings } from './i18n';
+import type { DeepPartial, ErrorStrings, LocaleStrings } from './i18n';
+// The retry fill is the install banner's default accent (white text on it
+// clears WCAG AA), read from the zero-DOM leaf both share, so the surfaces cannot
+// drift and presentError never pulls in the banner code.
+import { DEFAULT_ACCENT } from './accent';
 
 // Part of `@beacio/core/detect`'s published type surface (detect/index.ts).
 export type { BeacioErrorCode };
@@ -54,7 +60,7 @@ export type { BeacioErrorCode };
  * codes, no jargon, no competitor names. This is the body shown to the user — the
  * raw error string (which may carry a stack or a competitor name) is NEVER shown.
  *
- * There is no local copy table. The presenter's English
+ * REQ-SDK-07: there is no local copy table. The presenter's English
  * source-of-truth and the shared i18n pack are ONE table (EN_STRINGS.error), so
  * they cannot drift; localized rendering reads the RESOLVED pack (which may be
  * German). `isCodedError` therefore anchors code membership on
@@ -68,10 +74,10 @@ export type { BeacioErrorCode };
  * (operatorName, style), plus the retry affordance + the copy/locale seam.
  */
 export interface PresentErrorOptions {
-  /** Operator/app name shown in the card (e.g. "EXAMPLE & CO"). */
+  /** Operator/app name shown in the card (e.g. "ACME AUDIO"). */
   operatorName?: string;
   /**
-   * BCP-47 UI language (e.g. 'de'). Selects the built-in pack for the
+   * REQ-SDK-07: BCP-47 UI language (e.g. 'de'). Selects the built-in pack for the
    * per-code title/body + dismiss/retry labels; omitted ⇒ derived from
    * navigator.language, else English. A per-call `strings` (and the explicit
    * dismissText/retryText) still override the selected pack. Always wins over
@@ -90,7 +96,7 @@ export interface PresentErrorOptions {
   /** Extra inline styles merged onto the card container. */
   style?: Record<string, string>;
   /**
-   * Copy/locale overrides for every user-visible string (the i18n seam),
+   * Copy/locale overrides for every user-visible string (REQ-SDK-07 seam),
    * deep-merged over the selected language pack by the SAME `resolveStrings`
    * the install banner uses — so the seam also covers the per-code `titles` and
    * the `generic` fallback, not just `messages`/`dismiss`/`retry`. Every field is
@@ -139,17 +145,17 @@ interface Resolved {
 /**
  * Normalise any input — a BeacioError-shaped object, a raw DOMException/Error, or
  * a bare string — into branded, stack-free, competitor-free card content. The raw
- * error string is shown ONLY for a bare-string input (a site's own error-message helper
+ * error string is shown ONLY for a bare-string input (an integrator's generateErrorMsg
  * path, where the caller passes its own already-friendly message); structured
  * errors always use the per-code copy table so no native jargon/stack leaks.
  */
 function resolve(input: unknown, pack: LocaleStrings['error']): Resolved {
-  // Per-code title/body come from the RESOLVED pack — which the caller's
+  // REQ-SDK-07: per-code title/body come from the RESOLVED pack — which the caller's
   // `strings` has already been deep-merged into, so a per-call override still wins.
   const titleFor = (code: BeacioErrorCode): string => pack.titles[code];
   const bodyFor = (code: BeacioErrorCode): string => pack.messages[code];
 
-  // Bare string: the caller's own message IS the body (the caller's error-message helper path) —
+  // Bare string: the caller's own message IS the body (generateErrorMsg path) —
   // but sanitise it first (AC1/AC6) so a string carrying a stack, a native URL, or
   // a competitor name never renders verbatim. When nothing meaningful survives,
   // fall back to the branded generic body so the card is never blank.
@@ -159,28 +165,21 @@ function resolve(input: unknown, pack: LocaleStrings['error']): Resolved {
     return { code: null, title: pack.generic.title, body, isRetriable: false, signature: `str:${body}` };
   }
 
-  // BeacioError-shaped (structural): trust .code for copy + retriable.
-  if (isCodedError(input)) {
-    const code = input.code;
+  // Structural coded errors retain their explicit code; their string message
+  // identifies condition-specific recovery even across realms. Raw errors use
+  // the shared taxonomy for both code and recovery. Neither renders raw text.
+  if (typeof input === 'object' && input !== null) {
+    const coded = isCodedError(input) ? input : null;
+    const classification = classifyThrown(coded ? coded.message : input, 'GATT_OPERATION_FAILED');
+    const code = coded ? coded.code : classification.code;
+    const reload = code === 'EXTENSION_NOT_ENABLED' && classification.recovery === 'reload-page';
+    const copy = reload ? pack.reloadRequired : { title: titleFor(code), body: bodyFor(code) };
     return {
       code,
-      title: titleFor(code),
-      body: bodyFor(code),
-      isRetriable: typeof input.isRetriable === 'boolean' ? input.isRetriable : RETRIABLE_CODES.has(code),
-      signature: `code:${code}`,
+      ...copy,
+      isRetriable: !reload && (typeof coded?.isRetriable === 'boolean' ? coded.isRetriable : RETRIABLE_CODES.has(code)),
+      signature: reload ? 'recovery:reload-page' : `${coded ? 'code' : 'dom'}:${code}`,
     };
-  }
-
-  // Raw DOMException / Error: classify through the SHARED taxonomy seam —
-  // `classifyThrown` takes the thrown value directly (the DOM-name dance, the
-  // message extraction and the GH #354 carried code all live in the taxonomy
-  // now), reaching the SAME decision the SDK's BeacioError.from reaches — then
-  // use branded copy, NEVER the raw .message (it may carry a stack or a
-  // competitor name). 'GATT_OPERATION_FAILED' is the presenter's required
-  // fallback for an error the taxonomy cannot place.
-  if (typeof input === 'object' && input !== null) {
-    const { code } = classifyThrown(input, 'GATT_OPERATION_FAILED');
-    return { code, title: titleFor(code), body: bodyFor(code), isRetriable: RETRIABLE_CODES.has(code), signature: `dom:${code}` };
   }
 
   return { code: null, title: pack.generic.title, body: pack.generic.body, isRetriable: false, signature: 'generic' };
@@ -197,9 +196,9 @@ function resolve(input: unknown, pack: LocaleStrings['error']): Resolved {
  */
 export function presentError(errorOrMessage: unknown, options: PresentErrorOptions = {}): HTMLElement | null {
   // SSR / non-DOM guard (mirrors banner.ts dispatch guards).
-  if (typeof document === 'undefined') return null;
+  if (typeof document === 'undefined') {return null;}
 
-  // Resolve the localized pack ONCE (explicit lang > navigator.language
+  // REQ-SDK-07: resolve the localized pack ONCE (explicit lang > navigator.language
   // > English) with the caller's `strings` deep-merged on top; per-code copy +
   // dismiss/retry derive from it, with the explicit dismissText/retryText last.
   // deepMerge skips undefined override keys, so an absent `strings` is a no-op.
@@ -215,7 +214,7 @@ export function presentError(errorOrMessage: unknown, options: PresentErrorOptio
     return null;
   }
   // A new error replaces any prior card (single card surface at a time).
-  if (existing) existing.remove();
+  if (existing) {existing.remove();}
   lastSignature = resolved.signature;
   lastShownAt = now;
 
@@ -236,12 +235,25 @@ export function presentError(errorOrMessage: unknown, options: PresentErrorOptio
   // AC1: merge caller-supplied style overrides onto the card container (parity with
   // BannerOptions, whose bar banner applies options.style). Inline style wins over
   // the stylesheet default so an operator can theme the card without forking.
-  if (customStyle) card.style.cssText = customStyle;
+  if (customStyle) {card.style.cssText = customStyle;}
 
   // Title carries the operator name when supplied (parity with the banner), so the
   // card is branded to the host app rather than anonymous.
   const heading = operatorName ? `${operatorName} — ${resolved.title}` : resolved.title;
 
+  // CSS notes live here, not inside the template: the <style> text is string data,
+  // so a CSS comment would ship verbatim in every bundle.
+  // - REQ-SDK-07: .bce-sr is a visually-hidden text label on the icon-only dismiss
+  //   control. The glyph stays the only visible mark; the label surfaces in the
+  //   accessibility tree + DOM text so the LOCALIZED dismiss copy is present
+  //   (German when lang selects it), not just an aria-label attribute.
+  // - .bce-retry fills with DEFAULT_ACCENT (#006edb): white on it is 4.94:1,
+  //   WCAG AA for its 15px label. The old #007aff measured 4.02:1. The card has no
+  //   dark override for it, so the same fill serves both schemes.
+  // - a pressed .bce-retry darkens its fill with the inset black tint
+  //   (painted under the label, 9em covers the button) instead of opacity:.85, which
+  //   faded it into the card (3.85:1 light, 4.43:1 dark). White on the pressed fill
+  //   is 6.19:1 in both schemes.
   card.innerHTML = `
 <style>
 #${CARD_ID}{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:2147483646;
@@ -260,16 +272,12 @@ export function presentError(errorOrMessage: unknown, options: PresentErrorOptio
 .bce-bd{font-size:14px;line-height:1.4;color:#3a3a3c;margin-top:3px}
 .bce-x{background:none;border:none;color:#8e8e93;font-size:20px;cursor:pointer;line-height:1;
   padding:0 2px;align-self:flex-start}
-/* Visually-hidden text label on the icon-only dismiss control. The
-   glyph stays the only visible mark; the label surfaces in the accessibility
-   tree + DOM text so the LOCALIZED dismiss copy is present (German when lang
-   selects it), not just an aria-label attribute. */
 .bce-sr{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;
   clip:rect(0,0,0,0);white-space:nowrap;border:0}
 .bce-act{display:flex;gap:8px;justify-content:flex-end}
-.bce-retry{padding:9px 16px;background:#007aff;color:#fff;border:none;border-radius:10px;
+.bce-retry{padding:9px 16px;background:${DEFAULT_ACCENT};color:#fff;border:none;border-radius:10px;
   font-size:15px;font-weight:600;cursor:pointer}
-.bce-retry:active{opacity:.85}
+.bce-retry:active{box-shadow:inset 0 0 0 9em #0002}
 @media(prefers-color-scheme:dark){
   #${CARD_ID}{background:#1c1c1e;color:#fff}
   .bce-bd{color:#aeaeb2}
@@ -302,6 +310,6 @@ ${showRetry ? `<div class="bce-act"><button class="bce-retry" type="button">${es
     });
   }
 
-  document.body.appendChild(card);
+  document.body.append(card);
   return card;
 }

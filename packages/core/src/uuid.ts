@@ -30,11 +30,13 @@ let charNameMap: Map<string, string> | undefined;
 function getServiceNameMap(): Map<string, string> {
   if (!serviceNameMap) {
     serviceNameMap = new Map();
-    // First definition wins, so a canonical name (e.g. generic_access) beats its
-    // SIG abbreviation (gap) when multiple names map to the same UUID.
+    // The generated table maps each UUID to exactly one name (it carries no
+    // abbreviation aliases), so this is a plain one-to-one inversion. The has()
+    // guard only matters if a regenerated table ever repeats a UUID: then the
+    // first definition wins.
     for (const [name, hex] of Object.entries(SERVICES)) {
       const uuid = hexToUUID(hex);
-      if (!serviceNameMap.has(uuid)) serviceNameMap.set(uuid, name);
+      if (!serviceNameMap.has(uuid)) {serviceNameMap.set(uuid, name);}
     }
   }
   return serviceNameMap;
@@ -43,10 +45,10 @@ function getServiceNameMap(): Map<string, string> {
 function getCharNameMap(): Map<string, string> {
   if (!charNameMap) {
     charNameMap = new Map();
-    // First definition wins (canonical name beats any SIG abbreviation alias).
+    // One name per UUID, as for services; on a repeated UUID the first wins.
     for (const [name, hex] of Object.entries(CHARACTERISTICS)) {
       const uuid = hexToUUID(hex);
-      if (!charNameMap.has(uuid)) charNameMap.set(uuid, name);
+      if (!charNameMap.has(uuid)) {charNameMap.set(uuid, name);}
     }
   }
   return charNameMap;
@@ -76,26 +78,26 @@ function levenshtein(a: string, b: string): number {
 function normalizeBluetoothName(input: string): string {
   return input
     .trim()
-    .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
-    .replace(/([A-Z]+)([A-Z][a-z])/g, '$1_$2')
-    .replace(/[-.\s]+/g, '_')
-    .replace(/_+/g, '_')
-    .replace(/^_+|_+$/g, '')
+    .replaceAll(/([a-z0-9])([A-Z])/g, '$1_$2')
+    .replaceAll(/([A-Z]+)([A-Z][a-z])/g, '$1_$2')
+    .replaceAll(/[-.\s]+/g, '_')
+    .replaceAll(/_+/g, '_')
+    .replaceAll(/^_+|_+$/g, '')
     .toLowerCase();
 }
 
 function lookupNamedUUID(name: string, table: Record<string, number>): number | undefined {
   const directMatch = table[name];
-  if (directMatch !== undefined) return directMatch;
+  if (directMatch !== undefined) {return directMatch;}
 
   // Registry names may contain dots and hyphens ('gap.device_name',
   // 'ieee_11073-20601_…'); compare with all separators stripped so normalized
   // camelCase/kebab-case inputs still match.
-  const compactName = name.replace(/[._-]/g, '');
-  if (!compactName) return undefined;
+  const compactName = name.replaceAll(/[._-]/g, '');
+  if (!compactName) {return undefined;}
 
   for (const [candidateName, candidateHex] of Object.entries(table)) {
-    if (candidateName.replace(/[._-]/g, '') === compactName) {
+    if (candidateName.replaceAll(/[._-]/g, '') === compactName) {
       return candidateHex;
     }
   }
@@ -118,7 +120,15 @@ function lookupNamedUUID(name: string, table: Record<string, number>): number | 
  * normalization converts camelCase/PascalCase to snake_case and replaces hyphens/dots/spaces
  * with underscores before matching.
  *
+ * **Names shared across tables:** one registry name can name both a service and a
+ * characteristic (`current_time` is service 0x1805 AND characteristic 0x2A2B). Pass
+ * `kind` to say which attribute the argument names: its table is searched first
+ * (exact, then normalized), the other table stays a fallback. Without `kind`, services
+ * are searched first. Hex and UUID inputs ignore `kind`.
+ *
  * @param nameOrUUID - Service/characteristic name, hex string, numeric ID, or full UUID.
+ * @param kind - Which attribute the argument names (`'service'` or `'characteristic'`);
+ *   that registry table wins when a name is in both. Defaults to service-first.
  * @returns Canonical lowercase 128-bit UUID string.
  *
  * @throws {TypeError} If a numeric input is out of the 32-bit unsigned range.
@@ -130,6 +140,7 @@ function lookupNamedUUID(name: string, table: Record<string, number>): number | 
  * resolveUUID('180d')            // '0000180d-0000-1000-8000-00805f9b34fb'
  * resolveUUID(0x180D)            // '0000180d-0000-1000-8000-00805f9b34fb'
  * resolveUUID('battery_level')   // '00002a19-0000-1000-8000-00805f9b34fb'
+ * resolveUUID('current_time', 'characteristic') // '00002a2b-...' (not service 0x1805)
  * resolveUUID('HeartRate')       // '0000180d-...' (camelCase normalized)
  * resolveUUID('heart_rat')       // throws Error: Did you mean "heart_rate"?
  * ```
@@ -137,10 +148,10 @@ function lookupNamedUUID(name: string, table: Record<string, number>): number | 
  * @see {@link getServiceName} for reverse lookup (UUID to name)
  * @see {@link getCharacteristicName} for reverse lookup (UUID to name)
  */
-export function resolveUUID(nameOrUUID: string | number): string {
+export function resolveUUID(nameOrUUID: string | number, kind?: 'service' | 'characteristic'): string {
   // Numeric input: 16-bit or 32-bit Bluetooth UUID integer
   if (typeof nameOrUUID === 'number') {
-    if (!Number.isInteger(nameOrUUID) || nameOrUUID < 0 || nameOrUUID > 0xFFFFFFFF) {
+    if (!Number.isInteger(nameOrUUID) || nameOrUUID < 0 || nameOrUUID > 0xFF_FF_FF_FF) {
       throw new TypeError(`Invalid UUID integer: ${nameOrUUID}. Must be a 16-bit or 32-bit unsigned integer.`);
     }
     return hexToUUID(nameOrUUID);
@@ -150,34 +161,33 @@ export function resolveUUID(nameOrUUID: string | number): string {
   const lower = raw.toLowerCase();
 
   // Full 128-bit UUID
-  if (UUID_RE.test(lower)) return lower;
+  if (UUID_RE.test(lower)) {return lower;}
 
   // 4-digit hex shorthand
-  if (HEX4_RE.test(lower)) return '0000' + lower + BASE_SUFFIX;
+  if (HEX4_RE.test(lower)) {return '0000' + lower + BASE_SUFFIX;}
 
   // 8-digit hex shorthand
-  if (HEX8_RE.test(lower)) return lower + BASE_SUFFIX;
+  if (HEX8_RE.test(lower)) {return lower + BASE_SUFFIX;}
+
+  // A name can be in BOTH tables (`current_time`: service 0x1805,
+  // characteristic 0x2A2B), so the table of the requested kind goes first.
+  const [first, second] = kind === 'characteristic' ? [CHARACTERISTICS, SERVICES] : [SERVICES, CHARACTERISTICS];
 
   // Exact registry-name match first — registry names may contain dots
   // ('gap.device_name') that name normalization would otherwise destroy.
-  const exactAlias = SERVICES[lower] ?? CHARACTERISTICS[lower];
-  if (exactAlias !== undefined) return hexToUUID(exactAlias);
+  const exactAlias = first[lower] ?? second[lower];
+  if (exactAlias !== undefined) {return hexToUUID(exactAlias);}
 
   const normalizedName = normalizeBluetoothName(raw);
 
-  // Named service
-  const serviceHex = lookupNamedUUID(normalizedName, SERVICES);
-  if (serviceHex !== undefined) return hexToUUID(serviceHex);
-
-  // Named characteristic
-  const charHex = lookupNamedUUID(normalizedName, CHARACTERISTICS);
-  if (charHex !== undefined) return hexToUUID(charHex);
+  const namedHex = lookupNamedUUID(normalizedName, first) ?? lookupNamedUUID(normalizedName, second);
+  if (namedHex !== undefined) {return hexToUUID(namedHex);}
 
   // Reject strings that don't look like valid UUIDs or hex shorthand.
   // Likely a typo of a Bluetooth SIG name (e.g. "heart_rat" instead of "heart_rate").
   // AIDEV-NOTE: Uses Levenshtein distance (≤3) with prefix fallback to catch typos
   // beyond simple character-position mismatches (e.g. "heartrate" → "heart_rate").
-  const allNames = Object.keys(SERVICES).concat(Object.keys(CHARACTERISTICS));
+  const allNames = Object.keys(first).concat(Object.keys(second));
 
   // Levenshtein match — find the closest name within edit distance 3
   let closest: string | undefined;
@@ -253,7 +263,7 @@ export function getDisplayName(name: string): string {
   const bare = name.replace(/^(gap|gatt)\./, '');
   // Raw UUIDs / hex shorthand are not SIG names — return them unchanged so the
   // caller can show the raw identifier as a fallback label.
-  if (!/^[a-z][a-z0-9]*(_[a-z0-9]+)*$/.test(bare)) return name;
+  if (!/^[a-z][a-z0-9]*(_[a-z0-9]+)*$/.test(bare)) {return name;}
   return bare
     .split('_')
     .map((word) => word.charAt(0).toUpperCase() + word.slice(1))

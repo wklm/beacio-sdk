@@ -8,7 +8,7 @@ import type { Platform } from './types';
  * Single-sourced here and consumed by every reader ({@link detectPlatform},
  * {@link getBluetoothAPI}, and browser-auto's banner gate) and by the writer in
  * auto.ts, so the native-vs-stub discriminator cannot silently drift apart. Pinned
- * by `tests/cdn-stub-marker.test.ts`.
+ * by `tests/cdn-stub-marker.test.ts` (REQ-TST-35).
  */
 export const CDN_STUB_MARKER = '__beacioCDNStub';
 
@@ -30,14 +30,14 @@ interface NavigatorWithBeacio {
 }
 
 export function detectPlatform(): Platform {
-  if (typeof navigator === 'undefined') return 'unsupported';
+  if (typeof navigator === 'undefined') {return 'unsupported';}
 
   // Safari extension: navigator.beacio with sentinel
   const nav = navigator as NavigatorWithBeacio;
-  if (nav.beacio?.__beacio === true) return 'safari-extension';
+  if (nav.beacio?.__beacio === true) {return 'safari-extension';}
 
   // Native Web Bluetooth (Chrome, Edge, etc.) — exclude CDN stubs
-  if (nav.bluetooth && !(nav.bluetooth as { __beacioCDNStub?: boolean })[CDN_STUB_MARKER]) return 'native';
+  if (nav.bluetooth && !(nav.bluetooth as { __beacioCDNStub?: boolean })[CDN_STUB_MARKER]) {return 'native';}
 
   return 'unsupported';
 }
@@ -54,15 +54,15 @@ export function detectPlatform(): Platform {
  * @see {@link detectPlatform} for identifying the platform without getting the API
  */
 export function getBluetoothAPI(): Bluetooth | null {
-  if (typeof navigator === 'undefined') return null;
+  if (typeof navigator === 'undefined') {return null;}
 
   const nav = navigator as NavigatorWithBeacio;
 
   // Safari extension provides full API on navigator.beacio
-  if (nav.beacio?.__beacio === true) return nav.beacio as Bluetooth;
+  if (nav.beacio?.__beacio === true) {return nav.beacio;}
 
   // Native Web Bluetooth
-  if (nav.bluetooth && !(nav.bluetooth as { __beacioCDNStub?: boolean })[CDN_STUB_MARKER]) return nav.bluetooth;
+  if (nav.bluetooth && !(nav.bluetooth as { __beacioCDNStub?: boolean })[CDN_STUB_MARKER]) {return nav.bluetooth;}
 
   return null;
 }

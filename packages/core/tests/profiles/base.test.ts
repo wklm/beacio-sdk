@@ -1,15 +1,17 @@
-import { describe, expect, it, jest } from '@jest/globals';
+
+import { describe, expect, expectTypeOf, it, vi } from 'vitest';
 import { BaseProfile, defineProfile, parseRawBytes } from '../../src/profiles/base';
+import type { ParsedNativeOverflow } from '../../src/profiles/base';
 import type { BeacioDevice, NativeOverflowEvent } from '../../src/index';
 
 type MockDevice = {
-  connect: ReturnType<typeof jest.fn>;
-  read: ReturnType<typeof jest.fn>;
-  write: ReturnType<typeof jest.fn>;
-  writeWithoutResponse: ReturnType<typeof jest.fn>;
-  subscribe: ReturnType<typeof jest.fn>;
-  onCharacteristicOverflow: ReturnType<typeof jest.fn>;
-  disconnect: ReturnType<typeof jest.fn>;
+  connect: ReturnType<typeof vi.fn>;
+  read: ReturnType<typeof vi.fn>;
+  write: ReturnType<typeof vi.fn>;
+  writeWithoutResponse: ReturnType<typeof vi.fn>;
+  subscribe: ReturnType<typeof vi.fn>;
+  onCharacteristicOverflow: ReturnType<typeof vi.fn>;
+  disconnect: ReturnType<typeof vi.fn>;
   id: string;
   name: string;
   connected: boolean;
@@ -17,13 +19,13 @@ type MockDevice = {
 
 function makeMockDevice(): MockDevice {
   return {
-    connect: jest.fn(async () => undefined),
-    read: jest.fn(async () => new DataView(new Uint8Array([42]).buffer)),
-    write: jest.fn(async () => undefined),
-    writeWithoutResponse: jest.fn(async () => undefined),
-    subscribe: jest.fn().mockReturnValue(jest.fn()),
-    onCharacteristicOverflow: jest.fn().mockReturnValue(jest.fn()),
-    disconnect: jest.fn(),
+    connect: vi.fn(async () => undefined),
+    read: vi.fn(async () => new DataView(new Uint8Array([42]).buffer)),
+    write: vi.fn(async () => undefined),
+    writeWithoutResponse: vi.fn(async () => undefined),
+    subscribe: vi.fn().mockReturnValue(vi.fn()),
+    onCharacteristicOverflow: vi.fn().mockReturnValue(vi.fn()),
+    disconnect: vi.fn(),
     id: 'test-device',
     name: 'Test Device',
     connected: true,
@@ -60,12 +62,6 @@ describe('defineProfile', () => {
     expect(value.getUint8(1)).toBe(2);
   });
 
-  it('creates a profile class', () => {
-    const device = makeMockDevice();
-    const profile = new TestProfile(device as never);
-    expect(profile).toBeDefined();
-  });
-
   it('readChar calls device.read and parses result', async () => {
     const device = makeMockDevice();
     const profile = new TestProfile(device as never);
@@ -77,7 +73,7 @@ describe('defineProfile', () => {
   it('subscribeChar calls device.subscribe', () => {
     const device = makeMockDevice();
     const profile = new TestProfile(device as never);
-    const cb = jest.fn();
+    const cb = vi.fn();
     const unsub = profile.subscribeChar('level', cb);
     expect(device.subscribe).toHaveBeenCalled();
     expect(typeof unsub).toBe('function');
@@ -146,22 +142,22 @@ describe('defineProfile', () => {
   });
 
   it('stop cleans up subscriptions', () => {
-    const unsubFn = jest.fn();
+    const unsubFn = vi.fn();
     const device = makeMockDevice();
     device.subscribe.mockReturnValue(unsubFn);
     const profile = new TestProfile(device as never);
-    profile.subscribeChar('level', jest.fn());
+    profile.subscribeChar('level', vi.fn());
     profile.stop();
     expect(unsubFn).toHaveBeenCalled();
   });
 
   it('dispose remains compatible with stop()', () => {
-    const unsubFn = jest.fn();
+    const unsubFn = vi.fn();
     const device = makeMockDevice();
     device.subscribe.mockReturnValue(unsubFn);
     const profile = new TestProfile(device as never);
 
-    profile.subscribeChar('level', jest.fn());
+    profile.subscribeChar('level', vi.fn());
     profile.dispose();
 
     expect(unsubFn).toHaveBeenCalled();
@@ -214,15 +210,33 @@ describe('defineProfile', () => {
     expect(P.serviceUUID).toBe('00001800-0000-1000-8000-00805f9b34fb');
     expect(P.characteristics.deviceName.uuid).toBe('00002a00-0000-1000-8000-00805f9b34fb');
   });
+
+  // A characteristic uuid that is also a service name resolves as the
+  // characteristic (current_time: characteristic 0x2A2B, service 0x1805).
+  it('resolves a characteristic name shared with a service as the characteristic', () => {
+    const P = defineProfile({
+      name: 'current-time',
+      service: 'current_time',
+      characteristics: {
+        now: {
+          uuid: 'current_time',
+          capabilities: ['read'],
+          parse: (dv: DataView) => dv.getUint8(0),
+        },
+      },
+    });
+    expect(P.serviceUUID).toBe('00001805-0000-1000-8000-00805f9b34fb');
+    expect(P.characteristics.now.uuid).toBe('00002a2b-0000-1000-8000-00805f9b34fb');
+  });
 });
 
 // ---------------------------------------------------------------------------
-// BaseProfile.onOverflow base surface. The protected hook forwards
+// REQ-SDK-14 — BaseProfile.onOverflow base surface. The protected hook forwards
 // to device.onCharacteristicOverflow, decodes the beacio:overflow event detail,
 // and registers cleanup into the profile's cleanup set (parity with subscribe()).
 // A minimal subclass exposes the protected hook publicly for the test.
 // ---------------------------------------------------------------------------
-describe('BaseProfile.onOverflow', () => {
+describe('REQ-SDK-14 — BaseProfile.onOverflow', () => {
   const SVC = '0000feed-0000-1000-8000-00805f9b34fb';
   const CHAR = '0000beef-0000-1000-8000-00805f9b34fb';
 
@@ -234,12 +248,12 @@ describe('BaseProfile.onOverflow', () => {
   }
 
   /** A device whose onCharacteristicOverflow attaches to a real EventTarget. */
-  function makeOverflowDevice(): { device: BeacioDevice; target: EventTarget; spy: ReturnType<typeof jest.fn> } {
+  function makeOverflowDevice(): { device: BeacioDevice; target: EventTarget; spy: ReturnType<typeof vi.fn> } {
     const target = new EventTarget();
-    const spy = jest.fn(
+    const spy = vi.fn(
       (_service: string, _characteristic: string, listener: (event: Event) => void): (() => void) => {
-        target.addEventListener('beacio:overflow', listener as EventListener);
-        return () => target.removeEventListener('beacio:overflow', listener as EventListener);
+        target.addEventListener('beacio:overflow', listener);
+        return () => target.removeEventListener('beacio:overflow', listener);
       },
     );
     const device = { ...makeMockDevice(), onCharacteristicOverflow: spy } as unknown as BeacioDevice;
@@ -248,13 +262,13 @@ describe('BaseProfile.onOverflow', () => {
 
   it('forwards onOverflow(char, cb) to device.onCharacteristicOverflow(service, char, fn)', () => {
     const { device, spy } = makeOverflowDevice();
-    new OverflowTestProfile(device).watch(jest.fn());
+    new OverflowTestProfile(device).watch(vi.fn());
     expect(spy).toHaveBeenCalledWith(SVC, CHAR, expect.any(Function));
   });
 
   it('decodes the beacio:overflow event detail into a typed NativeOverflowEvent', () => {
     const { device, target } = makeOverflowDevice();
-    const seen: NativeOverflowEvent[] = [];
+    const seen: Array<NativeOverflowEvent> = [];
     new OverflowTestProfile(device).watch((e) => seen.push(e));
 
     target.dispatchEvent(new CustomEvent('beacio:overflow', { detail: { evictedCount: 9, queueCapacity: 64, seq: 5, timestamp: 7 } }));
@@ -262,9 +276,20 @@ describe('BaseProfile.onOverflow', () => {
     expect(seen).toEqual([{ evictedCount: 9, queueCapacity: 64, seq: 5, timestamp: 7 }]);
   });
 
+  it('reports loss separately from evictions and keeps zero distinct from unknown', () => {
+    const { device, target } = makeOverflowDevice();
+    const seen: Array<NativeOverflowEvent> = [];
+    new OverflowTestProfile(device).watch(e => seen.push(e));
+    for (const lostCount of [7, 0, undefined, -1, 0.1, '5', Number.NaN, Number.MAX_SAFE_INTEGER + 1]) {
+      target.dispatchEvent(new CustomEvent('beacio:overflow', { detail: { lostCount, evictedCount: 1 } }));
+    }
+    expect(seen.map(e => e.lostCount)).toEqual([7, 0, undefined, undefined, undefined, undefined, undefined, undefined]);
+    expect(seen.every(e => e.evictedCount === 1)).toBe(true);
+  });
+
   it('the returned unsubscribe detaches the listener exactly once', () => {
     const { device, target } = makeOverflowDevice();
-    const seen: NativeOverflowEvent[] = [];
+    const seen: Array<NativeOverflowEvent> = [];
     const off = new OverflowTestProfile(device).watch((e) => seen.push(e));
 
     target.dispatchEvent(new CustomEvent('beacio:overflow', { detail: { evictedCount: 1 } }));
@@ -274,9 +299,53 @@ describe('BaseProfile.onOverflow', () => {
     expect(seen).toHaveLength(1);
   });
 
+  it.each([null, undefined, false, 'bad', [], {}, {
+    evictedCount: -1, queueCapacity: 0.5, seq: Number.MAX_SAFE_INTEGER + 1, timestamp: Number.NaN,
+  }, {
+    evictedCount: Infinity, queueCapacity: true, seq: '2', timestamp: -Infinity,
+  }])('treats omitted or malformed overflow fields as absent: %j', (detail) => {
+    const { device, target } = makeOverflowDevice();
+    const seen: Array<NativeOverflowEvent> = [];
+    new OverflowTestProfile(device).watch((e) => seen.push(e));
+    target.dispatchEvent(new CustomEvent('beacio:overflow', { detail }));
+    expect(seen).toStrictEqual([{
+      evictedCount: undefined, queueCapacity: undefined, seq: undefined, timestamp: undefined,
+    }]);
+  });
+
+  // tsc -p packages/core/tests/tsconfig.json (part of npm run typecheck) checks this row; Vitest does not type-check.
+  // The @ts-expect-error object holds all four keys and one plain number, so its one expected error is TS2322.
+  // What it does not give: an `as ParsedNativeOverflow` cast still compiles, and no lint rule names ParsedCounter.
+  it('rejects a plain number as a decoded overflow counter (TS2322)', () => {
+    type Counter = NonNullable<ParsedNativeOverflow['evictedCount']>;
+    expectTypeOf<number extends Counter ? true : false>().toEqualTypeOf<false>();
+    expectTypeOf<ParsedNativeOverflow>().toExtend<NativeOverflowEvent>();
+    void [
+      // @ts-expect-error -- evictedCount: a plain number is not assignable to ParsedCounter (TS2322)
+      { evictedCount: 1, queueCapacity: undefined, seq: undefined, timestamp: undefined } satisfies ParsedNativeOverflow,
+    ];
+  });
+
+  it('preserves zero and safe endpoints and reads each potentially hostile field once', () => {
+    const { device, target } = makeOverflowDevice();
+    const seen: Array<NativeOverflowEvent> = [];
+    new OverflowTestProfile(device).watch((e) => seen.push(e));
+    let reads = 0;
+    target.dispatchEvent(new CustomEvent('beacio:overflow', { detail: {
+      get evictedCount() { reads += 1; return reads === 1 ? 0 : -1; },
+      queueCapacity: Number.MAX_SAFE_INTEGER,
+      get seq() { throw new Error('hostile'); },
+      timestamp: 0,
+    } }));
+    expect(reads).toBe(1);
+    expect(seen).toStrictEqual([{
+      evictedCount: 0, queueCapacity: Number.MAX_SAFE_INTEGER, seq: undefined, timestamp: 0,
+    }]);
+  });
+
   it('stop() detaches the overflow listener (cleanup parity with subscribe)', () => {
     const { device, target } = makeOverflowDevice();
-    const seen: NativeOverflowEvent[] = [];
+    const seen: Array<NativeOverflowEvent> = [];
     const profile = new OverflowTestProfile(device);
     profile.watch((e) => seen.push(e));
 
@@ -288,7 +357,7 @@ describe('BaseProfile.onOverflow', () => {
 
   it('dispose() detaches the overflow listener too', () => {
     const { device, target } = makeOverflowDevice();
-    const seen: NativeOverflowEvent[] = [];
+    const seen: Array<NativeOverflowEvent> = [];
     const profile = new OverflowTestProfile(device);
     profile.watch((e) => seen.push(e));
 

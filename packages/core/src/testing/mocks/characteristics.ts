@@ -11,7 +11,7 @@ import type { MockBleDevice } from './device';
 // S5-D: the three {uuid}-template rows for the mock GATT tree's genuine absences. The
 // factory REQUIRES the uuid for exactly these ids (ConditionParams) and substitutes with a
 // FUNCTION replacement, so a caller-supplied `$&`/`$'` uuid interpolates verbatim —
-// byte-identical to the legacy template literals (R2). RELATIVE import: tsup.
+// byte-identical to the legacy template literals (R2). RELATIVE import: tsdown.
 import {
   MOCK_CHARACTERISTIC_ABSENT,
   MOCK_DESCRIPTOR_ABSENT,
@@ -37,7 +37,7 @@ export interface MockCharacteristicConfig {
   /** Initial value (DataView or Uint8Array) */
   value?: ArrayBuffer | Uint8Array;
   /** Descriptors for this characteristic */
-  descriptors?: MockDescriptorConfig[];
+  descriptors?: Array<MockDescriptorConfig>;
 }
 
 export interface MockServiceConfig {
@@ -46,7 +46,7 @@ export interface MockServiceConfig {
   /** Whether this is a primary service (default: true) */
   isPrimary?: boolean;
   /** Characteristics in this service */
-  characteristics?: MockCharacteristicConfig[];
+  characteristics?: Array<MockCharacteristicConfig>;
 }
 
 export interface MockDescriptorConfig {
@@ -63,7 +63,7 @@ export class MockGATTServer {
   private _device: MockBleDevice;
   private _services: Map<string, MockService> = new Map();
 
-  constructor(device: MockBleDevice, configs: MockServiceConfig[]) {
+  constructor(device: MockBleDevice, configs: Array<MockServiceConfig>) {
     this._device = device;
     for (const config of configs) {
       this._services.set(
@@ -104,12 +104,12 @@ export class MockGATTServer {
 
   async getPrimaryServices(
     uuid?: string
-  ): Promise<BluetoothRemoteGATTService[]> {
+  ): Promise<Array<BluetoothRemoteGATTService>> {
     this._assertConnected();
     const services = uuid
       ? [this._services.get(uuid)].filter(Boolean)
       : Array.from(this._services.values());
-    return (services as MockService[]).map((s) =>
+    return (services as Array<MockService>).map((s) =>
       s.asBluetoothRemoteGATTService()
     );
   }
@@ -126,15 +126,23 @@ export class MockGATTServer {
         return self._connected;
       },
       get device() {
-        return deviceProxy!;
+        return deviceProxy ?? self._device.asBluetoothDevice();
       },
       connect: () => self.connect(),
-      disconnect: () => self.disconnect(),
+      disconnect: () => {
+        // The Web Bluetooth proxy emits the same event on a deliberate disconnect.
+        // simulateDisconnect calls the underlying mock directly, without recursion.
+        if (self.connected && self._device.gatt === self) {
+          self._device.simulateDisconnect();
+        } else {
+          self.disconnect();
+        }
+      },
       getPrimaryService: (uuid: string) =>
         self.getPrimaryService(uuid),
       getPrimaryServices: (uuid?: string) =>
         self.getPrimaryServices(uuid),
-    } as unknown as BluetoothRemoteGATTServer;
+    };
     return server;
   }
 
@@ -155,7 +163,10 @@ export class MockService {
   readonly isPrimary: boolean;
   private _characteristics: Map<string, MockCharacteristic> = new Map();
 
-  constructor(_device: MockBleDevice, config: MockServiceConfig) {
+  private readonly _device: MockBleDevice;
+
+  constructor(device: MockBleDevice, config: MockServiceConfig) {
+    this._device = device;
     this.uuid = config.uuid;
     this.isPrimary = config.isPrimary ?? true;
     for (const charConfig of config.characteristics ?? []) {
@@ -180,12 +191,12 @@ export class MockService {
 
   async getCharacteristics(
     uuid?: string
-  ): Promise<BluetoothRemoteGATTCharacteristic[]> {
+  ): Promise<Array<BluetoothRemoteGATTCharacteristic>> {
     const chars = uuid
       ? [this._characteristics.get(uuid)].filter(Boolean)
       : Array.from(this._characteristics.values());
     const service = this.asBluetoothRemoteGATTService();
-    return (chars as MockCharacteristic[]).map((c) =>
+    return (chars as Array<MockCharacteristic>).map((c) =>
       c.asBluetoothRemoteGATTCharacteristic(service)
     );
   }
@@ -207,7 +218,7 @@ export class MockService {
       uuid: this.uuid,
       isPrimary: this.isPrimary,
       get device() {
-        return deviceProxy!;
+        return deviceProxy ?? self._device.asBluetoothDevice();
       },
       getCharacteristic: (uuid: string) => self.getCharacteristic(uuid),
       getCharacteristics: (uuid?: string) =>
@@ -386,7 +397,7 @@ export class MockCharacteristic {
         }
         self._writeValue(value);
       },
-      startNotifications: async function () {
+      async startNotifications () {
         if (!self._properties.notify && !self._properties.indicate) {
           throw new DOMException(
             'Characteristic does not support notifications',
@@ -396,7 +407,7 @@ export class MockCharacteristic {
         self._notifying = true;
         return this;
       },
-      stopNotifications: async function () {
+      async stopNotifications () {
         self._notifying = false;
         return this;
       },
@@ -404,7 +415,9 @@ export class MockCharacteristic {
         if (!self._listeners.has(type)) {
           self._listeners.set(type, new Set());
         }
-        self._listeners.get(type)!.add(listener);
+        const listeners = self._listeners.get(type) ?? new Set();
+        listeners.add(listener);
+        self._listeners.set(type, listeners);
       },
       removeEventListener: (type: string, listener: EventListener) => {
         self._listeners.get(type)?.delete(listener);
@@ -424,7 +437,7 @@ export class MockCharacteristic {
           ? [self._descriptors.get(uuid)].filter(Boolean)
           : Array.from(self._descriptors.values());
         const charProxy = self.asBluetoothRemoteGATTCharacteristic(service);
-        return (descriptors as MockDescriptor[]).map((d) =>
+        return (descriptors as Array<MockDescriptor>).map((d) =>
           d.asBluetoothRemoteGATTDescriptor(charProxy)
         );
       },
@@ -500,6 +513,6 @@ export class MockDescriptor {
             : (value as DataView).buffer ?? (value as Uint8Array).buffer;
         self._value = new DataView(buffer);
       },
-    } as unknown as BluetoothRemoteGATTDescriptor;
+    };
   }
 }

@@ -1,7 +1,7 @@
 {
   "name": "@beacio/core",
-  "version": "2.1.0",
-  "description": "The only Web Bluetooth polyfill for Safari iOS \u2014 make navigator.bluetooth work on iPhone. Scan, connect, read/write BLE devices from any browser",
+  "version": "2.2.4",
+  "description": "Optional Web Bluetooth SDK for BLE devices. Use the beacio Safari extension on iPhone and iPad or native Web Bluetooth in compatible browsers.",
   "main": "dist/index.js",
   "module": "dist/index.mjs",
   "unpkg": "dist/browser-auto.global.js",
@@ -30,6 +30,11 @@
       "types": "./dist/global.d.ts",
       "import": "./dist/global.mjs",
       "require": "./dist/global.js"
+    },
+    "./devices": {
+      "types": "./dist/devices/index.d.ts",
+      "import": "./dist/devices/index.mjs",
+      "require": "./dist/devices/index.js"
     },
     "./profiles": {
       "types": "./dist/profiles/index.d.ts",
@@ -76,16 +81,17 @@
     "dist",
     "README.md",
     "CHANGELOG.md",
+    "CHANGELOG-2.2.0-and-earlier.md",
     "POWER_MANAGEMENT.md",
     "AGENTS.md"
   ],
   "scripts": {
-    "build": "tsup && tsup --config tsup.browser.config.ts && tsup --config tsup.browser-auto.config.ts && node scripts/generate-integrity.mjs",
-    "dev": "tsup --watch",
-    "test": "jest",
-    "typecheck": "tsc --noEmit",
+    "build": "tsdown && tsdown --config tsdown.browser.config.ts && tsdown --config tsdown.browser-auto.config.ts && node scripts/generate-integrity.mjs",
+    "dev": "tsdown --watch",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit && tsc -p tests/tsconfig.json",
     "integrity": "node scripts/generate-integrity.mjs",
-    "prepublishOnly": "npm run build && npm run typecheck"
+    "prepublishOnly": "npm run build && npm run typecheck && node ../../scripts/ci/local/npm-prepublish-check.mjs --self"
   },
   "keywords": [
     "bluetooth",
@@ -101,15 +107,14 @@
     "ai",
     "agent",
     "mcp",
-    "polyfill",
     "cross-browser",
-    "web-bluetooth-polyfill",
     "safari-bluetooth",
     "ios-bluetooth",
-    "bluetooth-polyfill",
     "web-bluetooth-safari",
     "navigator-bluetooth",
-    "iphone-bluetooth"
+    "iphone-bluetooth",
+    "ble-peripheral",
+    "background-bluetooth"
   ],
   "author": "wklm",
   "license": "MIT",
@@ -118,7 +123,7 @@
     "url": "https://github.com/wklm/beacio-sdk.git",
     "directory": "packages/core"
   },
-  "homepage": "https://beacio.com/docs#core-package",
+  "homepage": "https://beacio.com/docs-md/quickstart.md",
   "bugs": {
     "url": "https://github.com/wklm/beacio-sdk/issues"
   },
@@ -126,15 +131,12 @@
     "access": "public"
   },
   "devDependencies": {
-    "@types/jest": "^30",
-    "@types/node": "^26.1.2",
-    "@types/web-bluetooth": "^0.0.21",
-    "jest": "^30",
-    "jest-environment-jsdom": "^30",
-    "ts-jest": "^29",
-    "tsup": "^8.0.0",
-    "typescript": "npm:@typescript/typescript6@^6.0.2",
-    "typescript-native": "npm:typescript@^7.0.2"
+    "@types/node": "^26.6.11",
+    "@types/web-bluetooth": "^0.0.22",
+    "typescript": "7.1.0-dev.20261130.1",
+    "tsdown": "0.23.7",
+    "vitest": "5.1.2",
+    "esbuild": "^0.28.1"
   },
   "engines": {
     "node": ">=18"

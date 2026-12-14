@@ -12,7 +12,7 @@
  *   - <random>: 8–16 chars from [a-z0-9]. Total length ≤ 80.
  */
 export const CHANNELS = ['mcp', 'cdn', 'direct', 'github', 'npm', 'hn'] as const;
-export type Channel = (typeof CHANNELS)[number];
+type Channel = (typeof CHANNELS)[number];
 
 export const ATTRIBUTION_REGEX = /^beacio_\d{6}_(mcp|cdn|direct|github|npm|hn)_[a-z0-9]{8,16}$/;
 

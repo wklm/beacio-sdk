@@ -1,23 +1,25 @@
 /**
- * Onboarding-copy + return-affordance guard for @beacio/detect's install banner.
+ * Onboarding-copy + return-affordance guard for @beacio/core/detect's install banner.
  *
- * The irreducibly-manual iOS-26 step (enable the Safari extension +
+ * REQ-PRD-03: the irreducibly-manual iOS-26 step (enable the Safari extension +
  * grant per-origin "Allow on Every Website" access + the first-scan Bluetooth
  * prompt) is the weakest funnel point. The decisive, non-obvious GESTURE —
- * tap the `AA` button in the address bar -> Manage Extensions -> beacio ->
- * Allow on Every Website — was documented only in troubleshooting.md and surfaced
- * NOWHERE the user is when stuck. This test pins that copy + the visible,
+ * allow beacio on every website — was documented only in troubleshooting.md and
+ * surfaced NOWHERE the user is when stuck. Since 2026-11-12 the
+ * copy names the destination, Safari's extension settings, and no route, so it is
+ * true on iPhone, iPad and Mac. This test pins that copy + the visible,
  * origin-correct return affordance + the once-only "ready" success toast +
  * per-state guidance INTO the bottom sheet so they cannot silently regress.
  *
- * jsdom; mirrors events.test.ts import style (`@jest/globals`). Run via
- *   npx jest --config packages/detect/jest.config.js --rootDir packages/detect
+ * jsdom; mirrors events.test.ts import style (`vitest`). Run via
+ *   npm test -w packages/core -- --runInBand banner
  */
-import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
-import { type BannerOptions, removeInstallBanner, showInstallBanner } from '../../src/detect/banner';
+import { installBannerHooks, bannerText, RETURN_KEY, showForState, clearBeacioStorage } from './__testsupport__/banner-fixture';
 import * as banner from '../../src/detect/banner';
+import { showInstallBanner, removeInstallBanner } from '../../src/detect/banner';
+import { describe, it, expect } from 'vitest';
 
-// The install CTA must thread the operator identity + the originating
+// REQ-PRD-07 AC4: the install CTA must thread the operator identity + the originating
 // return URL THROUGH the redirect into /setup, so the guided page stays branded and
 // the "Return to <operator>" continuity survives. jsdom 26 makes window.location.href
 // set/readback + window.location.assign un-observable (same constraint the AC3 test
@@ -25,72 +27,40 @@ import * as banner from '../../src/detect/banner';
 // builder the click handler delegates to — asserted here without any navigation.
 type BuildOnboardingUrl = (
   url: string,
-  opts: { apiKey?: string; operatorName?: string; returnUrl?: string }
+  opts: { operatorName?: string; returnUrl?: string }
 ) => string;
+
 const buildOnboardingUrl = (banner as unknown as { buildOnboardingUrl?: BuildOnboardingUrl })
   .buildOnboardingUrl;
 
-const RETURN_KEY = 'beacio_return';
-const READY_SHOWN_KEY = 'beacio_ready_shown';
+describe('REQ-PRD-03 install banner authors the iOS-26 enable + grant copy', () => {
+  installBannerHooks();
 
-/**
- * Render the banner for a given extension state. The onboarding copy requires
- * showInstallBanner to be state-aware (installed-inactive / per-site denied /
- * active); the `state` option does not exist on BannerOptions yet, so this
- * helper expresses the intended seam without breaking the test-suite compile.
- */
-function showForState(state: string, opts: BannerOptions = {}): HTMLElement | null {
-  return showInstallBanner({ mode: 'sheet', ...opts, ...{ state } } as BannerOptions);
-}
 
-function clearBeacioStorage(): void {
-  try {
-    localStorage.removeItem(RETURN_KEY);
-    localStorage.removeItem('beacio_dismiss_until');
-    localStorage.removeItem(READY_SHOWN_KEY);
-  } catch {
-    /* noop */
-  }
-}
 
-/** Full rendered text of the banner currently in the DOM (normalised whitespace). */
-function bannerText(): string {
-  const el = document.getElementById('beacio-banner') || document.body;
-  return (el.textContent || '').replace(/\s+/g, ' ');
-}
-
-describe('Install banner authors the iOS-26 enable + grant copy', () => {
-  beforeEach(() => {
-    clearBeacioStorage();
-    document.body.innerHTML = '';
-  });
-
-  afterEach(() => {
-    removeInstallBanner();
-    document.body.innerHTML = '';
-    clearBeacioStorage();
-  });
-
-  it('AC1: names the per-origin grant GESTURE verbatim (aA -> Manage Extensions -> Allow on Every Website)', () => {
-    showInstallBanner({ mode: 'sheet', operatorName: 'Example & Co' });
+  it('AC1: names the per-origin grant by its destination (Safari\'s extension settings → every website)', () => {
+    showInstallBanner({ mode: 'sheet', operatorName: 'Acme Audio' });
     const text = bannerText();
 
-    // The address-bar gesture, not just a menu-item name.
-    expect(text).toMatch(/\bAA\b|address bar/);
-    expect(text).toContain('Manage Extensions');
-    expect(text).toContain('Allow on Every Website');
-    // The first grant path (enable the extension in Settings) is also named.
+    // Since 2026-11-12 (the iPad P2 form): one sentence true on iPhone, iPad
+    // and Mac names where the grant lives, Safari's extension settings, and what to choose
+    // there, every website. It describes no route: the Page Menu ladder of U10
+    // is an iPhone and iPad route, not a Mac one.
+    expect(text).toContain("In Safari's extension settings, allow beacio on every website.");
+    expect(text).not.toMatch(/Page Menu|address bar|\baA\b/);
+    // The enable path (Settings) is named too — and it is the ONLY place enabling is taught,
+    // so no state's sheet can tell an already-enabled user to go and switch the extension on.
     expect(text).toMatch(/Allow Extension|Safari Settings|Settings/);
   });
 
   it('AC3: the step summary reflects the real tapped sequence incl. website-access grant and the Bluetooth prompt', () => {
-    showInstallBanner({ mode: 'sheet', operatorName: 'Example & Co' });
+    showInstallBanner({ mode: 'sheet', operatorName: 'Acme Audio' });
     const text = bannerText();
 
     // Website-access grant step is present (the current 4-pill strip omits it).
     expect(text).toMatch(/allow website access|website access|Allow on Every Website/i);
     // The first-scan Bluetooth permission step is named with its 'why'.
-    expect(text).toMatch(/allow Bluetooth|Safari will ask.*Allow|tap Allow/i);
+    expect(text).toMatch(/allow Bluetooth|tap Allow/i);
   });
 
   it('AC4: renders a VISIBLE return affordance whose href derives from beacio_return (not a silent clipboard write)', () => {
@@ -100,7 +70,7 @@ describe('Install banner authors the iOS-26 enable + grant copy', () => {
       JSON.stringify({ url: origin, returnLink: origin, timestamp: Date.now() })
     );
 
-    showInstallBanner({ mode: 'sheet', operatorName: 'Example & Co' });
+    showInstallBanner({ mode: 'sheet', operatorName: 'Acme Audio' });
 
     const el = document.getElementById('beacio-banner')!;
     const returnLink = el.querySelector<HTMLAnchorElement>('a[href]');
@@ -111,16 +81,16 @@ describe('Install banner authors the iOS-26 enable + grant copy', () => {
     expect(bannerText()).not.toMatch(/Return to beacio App/);
   });
 
-  // The redirect into /setup must CARRY the operator identity and the
+  // REQ-PRD-07 AC4: the redirect into /setup must CARRY the operator identity and the
   // originating return URL as query params, so the guided setup page renders branded
-  // ("Return to EXAMPLE & CO") instead of generic copy. Today redirectToOnboarding()
+  // ("Return to ACME AUDIO") instead of generic copy. Today redirectToOnboarding()
   // appends ONLY App Store ct/mt to apps.apple.com and NOTHING to the canonical
   // beacio.com/setup target, so the operator identity is dropped at the boundary.
   // This pins the param-threading at the pure URL-builder seam the click handler uses.
-  it('the onboarding redirect URL carries operatorName + the return origin into /setup', () => {
+  it('AC4(REQ-PRD-07): the onboarding redirect URL carries operatorName + the return origin into /setup', () => {
     expect(typeof buildOnboardingUrl).toBe('function');
 
-    const operatorName = 'Example & Co';
+    const operatorName = 'Acme Audio';
     const returnUrl = 'https://app.example.com/connect?session=abc';
     const setupUrl = 'https://beacio.com/setup';
 
@@ -140,42 +110,38 @@ describe('Install banner authors the iOS-26 enable + grant copy', () => {
     expect(parsed.pathname).toBe('/setup');
   });
 
-  // Regression guard: the App Store branch is UNCHANGED — campaign
-  // ct/mt only, never an operatorName/return leak onto the apps.apple.com URL.
-  it('the App Store redirect keeps ct/mt only — no operatorName/return on apps.apple.com', () => {
+  // REQ-PRD-07 AC4 (regression guard): the App Store deep link carries no query at all —
+  // no operatorName/return leak onto apps.apple.com, and no campaign token: the
+  // API key that fed `ct` is gone, so a JS caller that still passes one changes nothing.
+  it('AC4(REQ-PRD-07): the App Store redirect carries no query — no ct/mt, no operatorName/return', () => {
     expect(typeof buildOnboardingUrl).toBe('function');
 
-    const out = buildOnboardingUrl!('https://apps.apple.com/app/id6761301368', {
-      apiKey: 'beacio_live_demo',
-      operatorName: 'Example & Co',
+    const legacy = {
+      apiKey: 'acme-key',
+      operatorName: 'Acme Audio',
       returnUrl: 'https://app.example.com/connect',
-    });
+    };
+    const out = buildOnboardingUrl!('https://apps.apple.com/app/id6761301368', legacy);
     const parsed = new URL(out);
 
     expect(parsed.hostname).toBe('apps.apple.com');
-    expect(parsed.searchParams.get('ct')).toBe('beacio_live_demo');
-    expect(parsed.searchParams.get('mt')).toBe('8');
-    // The App Store deep link must NOT carry the operator identity / return URL.
-    expect(parsed.searchParams.has('operatorName')).toBe(false);
-    expect(parsed.searchParams.has('return')).toBe(false);
+    expect(parsed.search).toBe('');
   });
 
-  // The banner's App Store CTA must resolve to the id form
+  // REQ-SDK-12 AC4: the banner's App Store CTA must resolve to the id form
   // (apps.apple.com/app/id6761301368) so it survives the public App Store rename.
   // The threat is a caller (or a legacy default) supplying the NAME-slug form
   // `/app/<slug>/id6761301368`: if Apple's published slug differs from "beacio",
   // that path 404s / misleads. buildOnboardingUrl is the single CTA-construction
   // seam every click handler (#bc-install, #beacio-banner-install) delegates to,
-  // so collapsing the slug HERE pins it for the whole banner. The sibling return-URL
+  // so collapsing the slug HERE fixes it for the whole banner. The sibling REQ-PRD-07
   // case above only feeds an already-id-form URL, so the slug-stripping branch was
   // untested; this is the durable guard that no banner code path keeps a name slug.
-  it('buildOnboardingUrl collapses a NAME-slug App Store URL to the id form (id6761301368, no slug)', () => {
+  it('AC4(REQ-SDK-12): buildOnboardingUrl collapses a NAME-slug App Store URL to the id form (id6761301368, no slug)', () => {
     expect(typeof buildOnboardingUrl).toBe('function');
 
     // A caller-supplied name-slug deep link — the exact 404/mislead vector.
-    const out = buildOnboardingUrl!('https://apps.apple.com/app/beacio/id6761301368', {
-      apiKey: 'beacio_live_demo',
-    });
+    const out = buildOnboardingUrl!('https://apps.apple.com/app/beacio/id6761301368', {});
     const parsed = new URL(out);
 
     expect(parsed.hostname).toBe('apps.apple.com');
@@ -185,9 +151,8 @@ describe('Install banner authors the iOS-26 enable + grant copy', () => {
     // diverging Apple slug can never 404 the install CTA.
     expect(parsed.pathname).toBe('/app/id6761301368');
     expect(out).not.toMatch(/\/app\/[^/]+\/id/);
-    // Campaign attribution is preserved on the collapsed URL (unchanged behavior).
-    expect(parsed.searchParams.get('ct')).toBe('beacio_live_demo');
-    expect(parsed.searchParams.get('mt')).toBe('8');
+    // No campaign token rides on the collapsed URL.
+    expect(parsed.search).toBe('');
   });
 
   it('AC5: shows a once-only "beacio is ready -- tap Connect" success toast on the active transition', () => {
@@ -221,8 +186,13 @@ describe('Install banner authors the iOS-26 enable + grant copy', () => {
 
     // installed-inactive -> guide to enabling the extension in Settings.
     expect(inactive).toMatch(/Allow Extension|Safari Settings|enable/i);
-    // per-site-denied -> guide to the aA -> Allow on Every Website gesture specifically.
-    expect(denied).toContain('Allow on Every Website');
+    // per-site-denied -> guide to the every-website grant specifically.
+    expect(denied).toMatch(/allow it on every website/i);
+    // U10: the denied sheet renders states.denied.body AND steps[3].why, so the two
+    // must name the SAME destination — and since "denied" means the extension is already ON,
+    // nothing in it may tell the user to switch it on (that also made step 3 duplicate step 2's job).
+    expect(denied).toContain("In Safari's extension settings, allow beacio on every website.");
+    expect(denied).not.toMatch(/turn on|switch beacio on|Allow Extension/i);
     // The two states do not render identical copy.
     expect(inactive).not.toBe(denied);
   });
@@ -264,334 +234,5 @@ describe('Install banner authors the iOS-26 enable + grant copy', () => {
       document.body.innerHTML = '';
       clearBeacioStorage();
     }
-  });
-});
-
-/**
- * The DYNAMIC half — the install sheet is a LIVE affordance, not a
- * one-shot static render. The irreducibly-manual iOS-26 enable step
- * (project_ios26_safari_extension_settings_readonly) happens OUTSIDE the page in
- * Settings, so the visible sheet must (a) offer a "Reload page" control to
- * re-check after the user changes Settings, (b) re-check on foreground return
- * (visibilitychange) + on the BEACIO_EVENTS.READY signal using a BOUNDED poll
- * (battery safety — modeled on website-src/scripts/setup-verify.js), and
- * (c) remove itself the moment the extension goes active, with no manual reload.
- */
-const BEACIO_READY_EVENT = 'beacio:ready';
-
-function dispatchReady(): void {
-  window.dispatchEvent(new CustomEvent(BEACIO_READY_EVENT));
-}
-
-function fireVisible(): void {
-  Object.defineProperty(document, 'visibilityState', {
-    configurable: true,
-    get: () => 'visible',
-  });
-  document.dispatchEvent(new Event('visibilitychange'));
-}
-
-describe('Install sheet is a live, self-clearing affordance', () => {
-  beforeEach(() => {
-    clearBeacioStorage();
-    document.body.innerHTML = '';
-    delete document.documentElement.dataset.beacioExtension;
-  });
-
-  afterEach(() => {
-    removeInstallBanner();
-    document.body.innerHTML = '';
-    delete document.documentElement.dataset.beacioExtension;
-    clearBeacioStorage();
-    jest.useRealTimers();
-  });
-
-  // AC3: every non-active state must expose a dedicated "Reload page" RE-CHECK
-  // control (so the user can re-check after changing Settings without manual
-  // navigation). jsdom 26 makes window.location.reload un-spyable, so the durable
-  // assertion is on the control's PRESENCE + WIRING: it is an actionable element
-  // (button/anchor with an id, not just step prose) whose click triggers the live
-  // re-check — proven by the marker-already-active → self-clear in AC4/AC5 below.
-  it.each(['not-installed', 'installed-inactive', 'denied'])(
-    'AC3: state %s renders a dedicated, actionable "Reload page" re-check control',
-    (state) => {
-      showForState(state);
-      const el = document.getElementById('beacio-banner');
-      expect(el).not.toBeNull();
-
-      // An ACTIONABLE control whose own label is "reload" — not a step <li> that
-      // merely contains the word "reload" ("Return and reload").
-      const controls = Array.from(el!.querySelectorAll<HTMLElement>('button, a'));
-      const reloadCtl = controls.find((c) => /reload/i.test((c.textContent || '').trim()));
-      expect(reloadCtl).toBeDefined();
-      // It must be a first-class interactive element, distinct from the step list.
-      expect(['BUTTON', 'A']).toContain(reloadCtl!.tagName);
-      expect(reloadCtl!.closest('.bc-steps, ol, li')).toBeNull();
-    }
-  );
-
-  // AC4 + AC5: a visible installed-inactive sheet listens for activation and
-  // removes itself when the extension goes active — no manual reload.
-  it('AC4/AC5: installed-inactive sheet auto-removes when data-beacioExtension flips + READY fires', () => {
-    showForState('installed-inactive');
-    expect(document.getElementById('beacio-banner')).not.toBeNull();
-
-    // Simulate the user enabling the extension in Settings and returning: the
-    // content script sets the active marker, injected.js dispatches READY.
-    document.documentElement.dataset.beacioExtension = 'true';
-    dispatchReady();
-
-    expect(document.getElementById('beacio-banner')).toBeNull();
-  });
-
-  it('AC4/AC5: installed-inactive sheet auto-removes on foreground return (visibilitychange) once active', () => {
-    showForState('installed-inactive');
-    expect(document.getElementById('beacio-banner')).not.toBeNull();
-
-    // Marker flips while the tab is backgrounded; the re-check happens when the
-    // user foregrounds Safari again (visibilitychange), not via READY.
-    document.documentElement.dataset.beacioExtension = 'true';
-    fireVisible();
-
-    expect(document.getElementById('beacio-banner')).toBeNull();
-  });
-
-  // AC4: the foreground re-check poll is BOUNDED — if the extension never goes
-  // active, the sheet stays put AND no interval/timeout is left running (battery).
-  it('AC4: the re-check poll is bounded and leaves no live timers when activation never happens', () => {
-    jest.useFakeTimers();
-    showForState('installed-inactive');
-    expect(document.getElementById('beacio-banner')).not.toBeNull();
-
-    // Foreground return with NO active marker: the bounded poll runs and gives up.
-    fireVisible();
-    jest.advanceTimersByTime(60000);
-
-    // Still showing (never went active) and no leaked timer keeps firing.
-    expect(document.getElementById('beacio-banner')).not.toBeNull();
-    expect(jest.getTimerCount()).toBe(0);
-  });
-
-  // Regression (2026-07-21 device evidence): on the session-first load
-  // the appex is COLD, so the injected polyfill announces itself AFTER detect's
-  // 2s poll window — initBeacio renders the installed-inactive sheet, and then
-  // the ONLY same-load activation signal is the extension's own in-page handshake
-  // event BEACIO_EVENTS.EXTENSION_READY ('beacio:extension:ready'). The
-  // package-lifecycle 'beacio:ready' can NEVER fire in that load (it is
-  // dispatched solely by initBeacio's active path, which by construction did not
-  // run), and visibilitychange never fires in a foregrounded Safari session — so
-  // a sheet deaf to EXTENSION_READY sits over the operator's app forever and
-  // swallows the Connect tap (the observed 60s chooser-row timeout).
-  it('Sheet tears down on the extension in-page handshake (beacio:extension:ready)', () => {
-    showForState('installed-inactive');
-    expect(document.getElementById('beacio-banner')).not.toBeNull();
-
-    // The polyfill goes live: it sets the active marker and dispatches its
-    // OWN handshake event — NOT 'beacio:ready'.
-    document.documentElement.dataset.beacioExtension = 'true';
-    window.dispatchEvent(new CustomEvent('beacio:extension:ready'));
-
-    expect(document.getElementById('beacio-banner')).toBeNull();
-  });
-
-  it('Absorbs the handshake-before-marker ordering race via the bounded re-check', () => {
-    jest.useFakeTimers();
-    showForState('installed-inactive');
-    expect(document.getElementById('beacio-banner')).not.toBeNull();
-
-    // Event arrives a beat before the marker write lands.
-    window.dispatchEvent(new CustomEvent('beacio:extension:ready'));
-    expect(document.getElementById('beacio-banner')).not.toBeNull();
-
-    document.documentElement.dataset.beacioExtension = 'true';
-    jest.advanceTimersByTime(2000);
-
-    expect(document.getElementById('beacio-banner')).toBeNull();
-    expect(jest.getTimerCount()).toBe(0);
-  });
-});
-
-/**
- * Device evidence (2026-07-21): `forceShow: true` marks a
- * USER-INITIATED recovery gesture ("Can't connect?" / a Connect-tap fallback /
- * the E2E selector-liveness control page). Such a sheet must not only bypass the
- * dismissal cooldown — it must also be EXEMPT from the live self-clearing
- * lifecycle, because on a device where the extension markers already read
- * 'active' the automatic clearIfActive() removed the explicitly requested sheet
- * in the same tick, rendering the affordance blank (hardware-observed on
- * a no-inject control page: showInstallBanner rendered nothing at all).
- */
-describe('A forceShow sheet is user-initiated and persists', () => {
-  beforeEach(() => {
-    clearBeacioStorage();
-    document.body.innerHTML = '';
-    delete document.documentElement.dataset.beacioExtension;
-  });
-
-  afterEach(() => {
-    removeInstallBanner();
-    document.body.innerHTML = '';
-    delete document.documentElement.dataset.beacioExtension;
-    clearBeacioStorage();
-  });
-
-  it('renders and PERSISTS on a page where the extension is already active', () => {
-    // The healthy-device shape: content script set the active marker BEFORE the
-    // user asked for guidance.
-    document.documentElement.dataset.beacioExtension = 'true';
-
-    const el = showInstallBanner({
-      mode: 'sheet',
-      operatorName: 'EXAMPLE & CO Web App',
-      forceShow: true,
-    });
-
-    expect(el).not.toBeNull();
-    expect(document.getElementById('beacio-banner')).not.toBeNull();
-
-    // Neither activation signal may tear down an explicitly requested sheet.
-    window.dispatchEvent(new CustomEvent('beacio:extension:ready'));
-    window.dispatchEvent(new CustomEvent('beacio:ready'));
-    expect(document.getElementById('beacio-banner')).not.toBeNull();
-  });
-
-  it('keeps the explicit dismiss controls on the persistent sheet (manual close stays possible)', () => {
-    document.documentElement.dataset.beacioExtension = 'true';
-    showInstallBanner({ mode: 'sheet', operatorName: 'X', forceShow: true });
-    // Click wiring is attached on rAF (pinned by the dismissal tests);
-    // the durable assertion here is that both dismiss controls EXIST on a sheet
-    // that no longer auto-clears.
-    expect(document.querySelector('#bc-dismiss')).not.toBeNull();
-    expect(document.querySelector('#bc-dont-show')).not.toBeNull();
-  });
-});
-
-
-/**
- * The install sheet is themeable (tier-2 co-brand). For a premium
- * partner the default Apple-blue, beacio-logo, "Set Up Bluetooth"
- * modal injected into THEIR site is the most visible objection to the free
- * integration. The prompt is already isolated in @beacio/detect, so the fix is
- * purely ADDITIVE (zero-consumer SDK): optional accentColor / brandLogoUrl
- * (URL-only, validated to forbid javascript: injection) / deviceName + copy
- * overrides flow through showBottomSheet (and showBarBanner). Plus two trust
- * surfaces the medical market needs: the "No data collected" line is surfaced
- * VISIBLY (not only the collapsed <details>) and a "not affiliated with the
- * device maker" microcopy line is always present.
- *
- * These FAIL on the current tree: the option fields do not exist (TS compile
- * error) and the themed DOM / visible-privacy / no-affiliation nodes are absent.
- */
-const DEFAULT_ACCENT = '#007aff';
-// The beacio default icon is an inline <svg>; a themed prompt swaps it for an <img>.
-const BEACIO_DEFAULT_BODY =
-  'Follow the steps below to enable Bluetooth and return to {operator}.';
-
-/** The themed sheet's root node, where --bc-accent / accent styling lives. */
-function sheetEl(): HTMLElement {
-  return document.getElementById('beacio-banner') as HTMLElement;
-}
-
-describe('Themeable install prompt (tier-2 co-brand)', () => {
-  beforeEach(() => {
-    clearBeacioStorage();
-    document.body.innerHTML = '';
-  });
-
-  afterEach(() => {
-    removeInstallBanner();
-    document.body.innerHTML = '';
-    clearBeacioStorage();
-  });
-
-  it('AC1/AC2: applies the partner accent + logo <img> + device-specific copy (no default beacio theme)', () => {
-    showInstallBanner({
-      mode: 'sheet',
-      operatorName: 'EXAMPLE & CO',
-      accentColor: '#2e7d32',
-      brandLogoUrl: 'https://app.example.com/logo.svg',
-      deviceName: 'ACME THERMO',
-      body: 'Connect your ACME THERMO in Safari to control it from app.example.com.',
-    });
-    const el = sheetEl();
-    expect(el).not.toBeNull();
-    const html = el.innerHTML;
-
-    // (1) THEME-APPLIED — the partner accent is routed through a CSS variable so
-    // every accent rule switches to var(--bc-accent); the default Apple-blue is
-    // gone from the sheet markup entirely.
-    expect(html).toMatch(/--bc-accent:\s*#2e7d32/i);
-    expect(html.toLowerCase()).not.toContain(DEFAULT_ACCENT);
-
-    // (2) the operator logo renders as an <img> whose src is the brandLogoUrl, and
-    // the hard-coded beacio inline <svg> chrome icon is gone.
-    const img = el.querySelector<HTMLImageElement>('img');
-    expect(img).not.toBeNull();
-    expect(img!.getAttribute('src')).toBe('https://app.example.com/logo.svg');
-    expect(el.querySelector('.bc-ic svg')).toBeNull();
-
-    // (3) the device-specific / overridden copy is shown verbatim (esc preserved).
-    expect(el.textContent || '').toContain('ACME THERMO');
-    expect(el.textContent || '').toContain('Connect your ACME THERMO in Safari');
-    // …and the default beacio body is NOT present (it was overridden).
-    expect(el.textContent || '').not.toContain('install beacio, open the app once');
-  });
-
-  it('AC3: surfaces a VISIBLE privacy line (outside <details>) + a "not affiliated" microcopy line', () => {
-    showInstallBanner({
-      mode: 'sheet',
-      operatorName: 'EXAMPLE & CO',
-      accentColor: '#2e7d32',
-      deviceName: 'ACME THERMO',
-    });
-    const el = sheetEl();
-
-    // A visible "No data collected" reassurance line that is NOT nested under the
-    // collapsed <details class="bc-det"> (medical-market trust angle).
-    const visiblePrivacy = Array.from(el.querySelectorAll<HTMLElement>('*')).find(
-      (n) =>
-        /no data collected|processed locally|stays on your|never collected/i.test(
-          n.textContent || ''
-        ) && n.closest('.bc-det') === null
-    );
-    expect(visiblePrivacy).toBeDefined();
-
-    // A "not affiliated with the device maker" microcopy line (no-affiliation rule).
-    expect(el.textContent || '').toMatch(/not affiliated|not made by|independent/i);
-    // No App-Store-approved/cleared/audited language (feedback_no_app_store_status_claims).
-    expect(el.textContent || '').not.toMatch(/approved|cleared|audited|reviewed by/i);
-  });
-
-  it('AC2 (injection guard): a non-http brandLogoUrl (javascript:/data:) renders NO <img> with that src', () => {
-    for (const bad of ['javascript:alert(1)', 'data:text/html,<script>1</script>', 'ftp://x/y.svg']) {
-      showInstallBanner({
-        mode: 'sheet',
-        operatorName: 'EXAMPLE & CO',
-        accentColor: '#2e7d32',
-        brandLogoUrl: bad,
-      });
-      const el = sheetEl();
-      const imgs = Array.from(el.querySelectorAll<HTMLImageElement>('img'));
-      // The dangerous URL is dropped — no <img> carries it as its src.
-      expect(imgs.some((i) => (i.getAttribute('src') || '') === bad)).toBe(false);
-      // Falling back to the default beacio icon (the inline <svg>) is acceptable.
-      removeInstallBanner();
-      document.body.innerHTML = '';
-      clearBeacioStorage();
-    }
-  });
-
-  it('REGRESSION: omitting theme props preserves the default beacio theme + EN copy unchanged', () => {
-    showInstallBanner({ mode: 'sheet', operatorName: 'X' });
-    const el = sheetEl();
-    const html = el.innerHTML;
-
-    // Default Apple-blue accent still present; no partner accent variable override.
-    expect(html.toLowerCase()).toContain(DEFAULT_ACCENT);
-    // The default beacio inline <svg> chrome icon is present and there is NO <img>.
-    expect(el.querySelector('.bc-ic svg')).not.toBeNull();
-    expect(el.querySelector('img')).toBeNull();
-    // Copy is the EN pack (operator interpolated), not an override.
-    expect(el.textContent || '').toContain(BEACIO_DEFAULT_BODY.replace('{operator}', 'X'));
   });
 });

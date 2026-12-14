@@ -2,10 +2,11 @@
   "spec_base_url": "https://webbluetoothcg.github.io/web-bluetooth/",
   "methods": {
     "navigator.bluetooth.requestDevice": {
+      "section": "navigatorbluetoothrequestdeviceoptions",
       "fragment": "#dom-bluetooth-requestdevice",
       "summary": "Prompts the user to select a nearby BLE peripheral matching the provided filters. Must be called from a user activation (click/tap). Returns a BluetoothDevice; rejects with NotFoundError if the user cancels or no device matches.",
       "caveats": [
-        "Requires a user gesture — calling from a timer or promise microtask throws SecurityError.",
+        "Invoke directly from a tap before awaiting work. A timer or long operation can lose activation. Name and manufacturer filters grant no services.",
         "Requires a secure context (HTTPS).",
         "Declare every service you plan to access in filters or optionalServices — anything else is blocked with SecurityError.",
         "Cannot combine acceptAllDevices:true with filters.",
@@ -13,14 +14,16 @@
       ]
     },
     "navigator.bluetooth.getAvailability": {
+      "section": "navigatorbluetoothgetavailability",
       "fragment": "#dom-bluetooth-getavailability",
       "summary": "Reports whether the browser has a usable Bluetooth radio and (on beacio) whether the extension is reachable on the current origin. Returns Promise<boolean>.",
       "caveats": [
         "On beacio, false may mean the extension is installed but disabled or not granted permission on this origin — not necessarily that the radio is off.",
-        "Always check before calling requestDevice() to show a helpful message rather than a generic rejection."
+        "Use only for diagnostics outside the tap handler. Let requestDevice start directly on the tap."
       ]
     },
     "BluetoothDevice.gatt.connect": {
+      "section": "bluetoothdevicegattconnect",
       "fragment": "#dom-bluetoothremotegattserver-connect",
       "summary": "Opens a GATT connection to the peripheral. Returns the connected BluetoothRemoteGATTServer; rejects with NetworkError if the peripheral is out of range or refuses the connection.",
       "caveats": [
@@ -30,22 +33,25 @@
       ]
     },
     "BluetoothDevice.gatt.disconnect": {
+      "section": "bluetoothdevicegattdisconnect",
       "fragment": "#dom-bluetoothremotegattserver-disconnect",
-      "summary": "Tears down the GATT connection. Fires gattserverdisconnected synchronously on the device.",
+      "summary": "Disconnects an active GATT link. Listen for gattserverdisconnected on the device. Refresh the UI on both explicit disconnect and unexpected loss.",
       "caveats": [
-        "Does not unpair the device — only closes the active GATT link.",
+        "Disconnecting the page does not unpair the device or cancel a companion registration. Stop owned registrations explicitly.",
         "Subsequent operations on stale handles fail with NetworkError."
       ]
     },
     "BluetoothRemoteGATTServer.getPrimaryService": {
+      "section": "bluetoothremotegattservergetprimaryserviceuuid",
       "fragment": "#dom-bluetoothremotegattserver-getprimaryservice",
-      "summary": "Returns a primary GATT service advertised by the peripheral. Accepts a 16-bit alias ('heart_rate'), 128-bit UUID string, or numeric service ID.",
+      "summary": "Looks up a primary service on the connected GATT server. It need not appear in advertisements. Use a standard name such as heart_rate, a 128-bit UUID string or a numeric service ID.",
       "caveats": [
-        "Rejects with NotFoundError if the service is absent or wasn't listed in filters/optionalServices at requestDevice() time.",
+        "A granted but absent service raises NotFoundError. Missing access can raise SecurityError. From a new tap, request the service in filters[].services or optionalServices. Use optionalServices when the device does not advertise it.",
         "UUID name aliases must match the Bluetooth SIG assigned-numbers table exactly (lowercase underscore form)."
       ]
     },
     "BluetoothRemoteGATTService.getCharacteristic": {
+      "section": "bluetoothremotegattservicegetcharacteristicuuid",
       "fragment": "#dom-bluetoothremotegattservice-getcharacteristic",
       "summary": "Returns a single GATT characteristic of this service by 16-bit alias, 128-bit UUID string, or numeric ID.",
       "caveats": [
@@ -54,6 +60,7 @@
       ]
     },
     "BluetoothRemoteGATTCharacteristic.readValue": {
+      "section": "bluetoothremotegattcharacteristicreadvalue",
       "fragment": "#dom-bluetoothremotegattcharacteristic-readvalue",
       "summary": "Performs a GATT read and returns a DataView over the raw bytes. Also updates characteristic.value.",
       "caveats": [
@@ -62,20 +69,22 @@
       ]
     },
     "BluetoothRemoteGATTCharacteristic.writeValue": {
+      "section": "bluetoothremotegattcharacteristicwritevaluevalue",
       "fragment": "#dom-bluetoothremotegattcharacteristic-writevalue",
       "summary": "Writes the given BufferSource to the characteristic. Legacy API — prefer writeValueWithResponse() / writeValueWithoutResponse() when you need explicit control.",
       "caveats": [
         "Only valid when char.properties.write or writeWithoutResponse is true.",
-        "Values longer than the negotiated ATT MTU are fragmented automatically but may still be rejected by constrained peripherals."
+        "Check the write mode, payload limits and the device protocol. Never assume automatic fragmentation. Split writes only as the protocol specifies."
       ]
     },
     "BluetoothRemoteGATTCharacteristic.startNotifications": {
+      "section": "bluetoothremotegattcharacteristicstartnotifications",
       "fragment": "#dom-bluetoothremotegattcharacteristic-startnotifications",
       "summary": "Subscribes to value-change notifications. Each fire dispatches a 'characteristicvaluechanged' event with the new bytes at event.target.value.",
       "caveats": [
         "Requires char.properties.notify or char.properties.indicate.",
         "Call stopNotifications() to unsubscribe; on disconnect the subscription is torn down automatically and must be re-established after reconnect.",
-        "Safari foreground only unless a window.beacioIOS.backgroundSync registration keeps the channel alive."
+        "Listen before starting notifications. An eligible link can get an automatic Lock Screen hold. Safari may suspend page callbacks. For an explicit background connection or iOS alert, check window.beacioIOS.backgroundSync, the website pass and the companion. Show gaps on return."
       ]
     }
   }

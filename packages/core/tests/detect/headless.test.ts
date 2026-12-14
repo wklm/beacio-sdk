@@ -1,11 +1,11 @@
 /**
- * The framework-agnostic, ZERO-DOM headless onboarding API for
- * vanilla-JS partners (a vanilla JS + jQuery app cannot
+ * REQ-SDK-12: the framework-agnostic, ZERO-DOM headless onboarding API for
+ * vanilla-JS integrators (an integrator app in vanilla JS + jQuery cannot
  * use the React wizard; the only vanilla option today — showInstallBanner —
  * injects beacio chrome).
  *
  * This test pins the tier-3 headless surface the @beacio/detect package root
- * MUST export so a partner can draw a 100%-on-brand "Enable Bluetooth in Safari"
+ * MUST export so an integrator can draw a 100%-on-brand "Enable Bluetooth in Safari"
  * card with no beacio pixels, reusing the SAME detection logic as the React
  * ExtensionDetector and the banner's saveReturnContext/isDismissed:
  *
@@ -24,14 +24,14 @@
  * not-yet-exported names makes this suite fail to compile/run — the durable
  * guard that this surface cannot silently disappear.
  *
- * project_jest_globals_import_gotcha: `npm run typecheck` (tsconfig.json)
- * compiles .test.ts WITHOUT jest in `types`, so the jest globals MUST be
+ * explicit test imports: `npm run typecheck` (tsconfig.json)
+ * compiles .test.ts WITHOUT Vitest in `types`, so the Vitest globals MUST be
  * imported explicitly here.
  *
  * Run via:
- *   npx jest --config packages/detect/jest.config.js --rootDir packages/detect headless
+ *   npm test -w packages/core -- detect/headless
  */
-import { afterEach, beforeEach, describe, expect, it } from '@jest/globals';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BEACIO_EVENTS } from '../../src/events';
 import {
   // AC1: shared install-state accessor (NOT a duplicate of detect.ts /
@@ -67,7 +67,7 @@ function clearMarkers(): void {
   }
 }
 
-describe('Headless onboarding API (zero-DOM, framework-agnostic)', () => {
+describe('REQ-SDK-12 headless onboarding API (zero-DOM, framework-agnostic)', () => {
   beforeEach(() => {
     clearMarkers();
     localStorage.clear();
@@ -110,9 +110,9 @@ describe('Headless onboarding API (zero-DOM, framework-agnostic)', () => {
 
   describe('AC1: the helpers inject ZERO DOM (no beacio chrome)', () => {
     it('saveReturnContext + getReturnContext add no DOM and round-trip the return link via localStorage', () => {
-      saveReturnContext();
+      void saveReturnContext();
 
-      // The whole point of tier-3: a partner draws its OWN card. No beacio pixels.
+      // The whole point of tier-3: an integrator draws its OWN card. No beacio pixels.
       expect(document.body.children.length).toBe(0);
       expect(document.getElementById('beacio-banner')).toBeNull();
 
@@ -126,6 +126,24 @@ describe('Headless onboarding API (zero-DOM, framework-agnostic)', () => {
 
       // Still zero DOM after reading it back.
       expect(document.body.children.length).toBe(0);
+    });
+
+    it('saveReturnContext() copies the page address, while the stored returnLink stays the universal link', async () => {
+      const writeText = vi.fn((_text: string) => Promise.resolve());
+      Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+      try {
+        await expect(saveReturnContext()).resolves.toBe(true);
+
+        // An integrator's own card tells the user to paste the copy into Safari, so it must
+        // be the page itself: pasted, link.beacio.com/return is no universal link, and
+        // the api worker 302s it to /setup-verify without `url`.
+        expect(writeText).toHaveBeenCalledTimes(1);
+        expect(writeText.mock.calls[0][0]).toBe(window.location.href);
+        // Control: the NAVIGATED link keeps the app's universal-link round trip.
+        expect(getReturnContext().returnLink).toContain('https://link.beacio.com/return?url=');
+      } finally {
+        delete (navigator as unknown as { clipboard?: unknown }).clipboard;
+      }
     });
 
     it('isDismissed → dismiss → isDismissed round-trips via localStorage with no DOM', () => {

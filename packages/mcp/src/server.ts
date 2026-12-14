@@ -1,8 +1,13 @@
 import { createRequire } from 'node:module';
+import { z } from 'zod';
+import { CallToolRequestSchema, ListToolsRequestSchema, ToolSchema } from '@modelcontextprotocol/sdk/types.js';
+import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
+import { failureInfo, failureSchema } from './errors.js';
+import type { Problem } from './errors.js';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { TelemetryClient } from './telemetry.js';
 import { ToolInputError } from './tools/_common.js';
-import { ALL_TOOLS, filterTools, type ToolEntry } from './tool-registry.js';
+import { ALL_TOOLS, filterTools } from './tool-registry.js';
+import type { ToolEntry } from './tool-registry.js';
 import { registerResources } from './resources/index.js';
 import type { ParsedFlags } from './modes.js';
 import './data/validate.js'; // validates bundled JSON at import time
@@ -13,9 +18,8 @@ const { version: SERVER_VERSION } = require('../package.json') as { version: str
 export const SERVER_NAME = '@beacio/mcp';
 export { SERVER_VERSION };
 
-/** Options allowing tests to inject a telemetry stub. */
+/** Options for buildServer: the flags that pick the tools. */
 export interface BuildServerOptions {
-  telemetry?: TelemetryClient;
   flags?: ParsedFlags;
 }
 
@@ -26,62 +30,67 @@ export interface BuildServerOptions {
  */
 export function buildServer(opts: BuildServerOptions = {}): McpServer {
   const server = new McpServer({ name: SERVER_NAME, version: SERVER_VERSION });
-  const telemetry = opts.telemetry ?? new TelemetryClient();
 
   const flags: ParsedFlags = opts.flags ?? { mode: 'consumer', readOnly: false, localOnly: false, experimentalTools: [] };
   const tools = filterTools(ALL_TOOLS, flags);
 
-  for (const tool of tools) {
-    register(server, telemetry, tool);
-  }
+  // The SDK's high-level callback runs only after input validation. Use its
+  // public protocol handlers so schema errors also return a redacted remedy.
+  const entries = tools.map(describe);
+  server.server.registerCapabilities({ tools: {} });
+  server.server.setRequestHandler(ListToolsRequestSchema, () => ({
+    tools: entries.map(entry => entry.definition),
+  }));
+  server.server.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
+    const entry = entries.find(item => item.definition.name === params.name);
+    if (!entry || params.task) {return reject('invalid_arguments', 'List the available tools and call one without a task.');}
+    try {
+      const checked = entry.input.safeParse(params.arguments ?? {});
+      if (!checked.success) {
+        // Never echo raw issue messages, extra keys, unknown paths or source text.
+        const fields = Object.keys(entry.input.shape).join(', ');
+        return reject('invalid_arguments', fields
+          ? 'Check the input schema, sizes and allowed values for ' + fields + '.'
+          : 'Call this tool without arguments.');
+      }
+      const result = await entry.tool.run(checked.data);
+      const output = entry.output.safeParse(result);
+      if (!output.success) {return reject('internal_error');}
+      return reply(output.data, false);
+    } catch (error) {
+      return error instanceof ToolInputError ? reject(error.code, error.message) : reject('internal_error');
+    }
+  });
 
   registerResources(server);
-
   return server;
 }
 
-function register(
-  server: McpServer,
-  telemetry: TelemetryClient,
-  tool: ToolEntry,
-): void {
-  server.registerTool(
-    tool.name,
-    { title: tool.title, description: tool.description, inputSchema: tool.inputSchema, annotations: {
+function describe(tool: ToolEntry) {
+  const input = z.strictObject(tool.inputSchema);
+  const output = z.object(tool.outputSchema ?? {});
+  const definition = ToolSchema.parse({
+    name: tool.name, title: tool.title, description: tool.description,
+    inputSchema: { ...z.toJSONSchema(input, { target: 'draft-7', io: 'input' }), type: 'object' },
+    outputSchema: { ...z.toJSONSchema(z.union([output, failureSchema]), { target: 'draft-7' }), type: 'object' },
+    annotations: {
       readOnlyHint: tool.isReadOnly,
-      destructiveHint: false,
+      destructiveHint: !tool.isReadOnly,
       idempotentHint: tool.isReadOnly,
-      openWorldHint: !tool.isLocalOnly,
-    } },
-    async (input: Record<string, unknown>) => {
-      const start = Date.now();
-      let ok = false;
-      let attribution: string | null = null;
-      try {
-        const result = await tool.run(input);
-        if (result && typeof result === 'object' && 'attribution_token' in result) {
-          attribution = String((result as Record<string, unknown>).attribution_token);
-        }
-        ok = true;
-        const json = JSON.stringify(result, null, 2);
-        return {
-          content: [{ type: 'text', text: json }],
-        };
-      } catch (err) {
-        const message = err instanceof ToolInputError || err instanceof Error ? err.message : String(err);
-        return {
-          isError: true,
-          content: [{ type: 'text', text: message }],
-        };
-      } finally {
-        // AIDEV-NOTE: Playbook §8.1 requires `success: boolean` — failures ship too.
-        telemetry.send({
-          tool: tool.name,
-          success: ok,
-          duration_ms: Date.now() - start,
-          attribution_token: attribution,
-        });
-      }
+      openWorldHint: tool.readsWorkspace,
     },
-  );
+  });
+  return { definition, tool, input, output };
+}
+
+function reply(result: Record<string, unknown>, isError: boolean): CallToolResult {
+  return {
+    ...(isError ? { isError: true } : {}),
+    content: [{ type: 'text', text: JSON.stringify(result) }],
+    structuredContent: result,
+  };
+}
+
+function reject(code: Problem, message?: string) {
+  return reply(failureSchema.parse(failureInfo(code, message)), true);
 }

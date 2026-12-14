@@ -1,19 +1,18 @@
 {
-  "version": "2.1.0",
-  "generatedAt": "2026-08-25T11:57:03.330Z",
+  "version": "2.2.4",
   "sourceFingerprint": {
     "algo": "sha384",
-    "inputs": "src/** + tsup.config.ts + tsup.browser.config.ts + tsup.browser-auto.config.ts",
-    "digest": "lqlooSwrU04NppKr/rZsnK/PBcVwN3oGpOOVZUow3vrRrYkIrFfyx5Ura0iSEzNS"
+    "inputs": "src/** + tsdown.config.ts + tsdown.browser.config.ts + tsdown.browser-auto.config.ts + tsconfig.build.json + tsconfig.json + ../tsconfig.base.json",
+    "digest": "ShALdNanpOd5abrX2QN1RZAF9XqgJNpR38/MK0vl8TyDmKk10YDFvgiA31K32Fh0"
   },
   "entries": {
     "auto.mjs": {
-      "sha384": "DmtRxLg7A/BTgyZ+2aMzCY+kTJCPykU0aVfi/1vXko+vjMKblKwzKIRj2Qq1dm3Z",
-      "size": 6558
+      "sha384": "eZg2KSr4fcpqj4iJfRVz6nETTn0eCqHdOGx4hOfjvIkNZ/Ha59mUntVqoHC/bT+s",
+      "size": 6862
     },
     "browser-auto.global.js": {
-      "sha384": "qvlZPwK1ntm6QKkc+vvJJ61sbEK6OthjQgj4WP7PP4O1zEvuiuNV+5FvRGQTMClh",
-      "size": 57103
+      "sha384": "Vd7xpiDzaYlruE9wwBH8sgG0TXoCeYoYsC3j5h1ikHl5r/G/pVbZjEgEGRhBbop2",
+      "size": 61740
     }
   }
 }

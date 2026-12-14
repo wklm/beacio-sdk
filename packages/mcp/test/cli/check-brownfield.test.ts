@@ -1,18 +1,18 @@
 import { describe, expect, it, vi } from 'vitest';
 import { rmSync } from 'node:fs';
 import { check } from '../../src/cli/commands/check.js';
-import { writePatchedApp, writeUnpatchedApp } from '../fixtures/brownfield-app.js';
+import { migrateIn, syntheticBrownfieldFork } from '../support/brownfield-app.js';
 
-// AC#5 (CLI side): `beacio check` has a brownfield/existing-app mode. On a patched
-// app it all-passes; on the unpatched app it must fail the optionalServices +
-// ordering checks (non-zero exit).
+// REQ-SDK-04 AC#5 (CLI side): `beacio check` has a brownfield/existing-app mode. On a
+// migrated app it all-passes; on the unpatched app it must fail the grants and
+// setup checks (non-zero exit).
 
 /**
  * Run `check` with cwd swapped to `dir`, capturing the process.exit code (the CLI
  * signals failure via process.exit(1)) and silencing stdout. Returns the exit code
  * (0 when check never called process.exit).
  */
-async function runCheckIn(dir: string, args: string[]): Promise<number> {
+async function runCheckIn(dir: string, args: Array<string>): Promise<number> {
   const cwd = process.cwd();
   let exitCode = 0;
   const exitSpy = vi.spyOn(process, 'exit').mockImplementation(((code?: number) => {
@@ -23,8 +23,8 @@ async function runCheckIn(dir: string, args: string[]): Promise<number> {
   try {
     process.chdir(dir);
     await check(args);
-  } catch (e) {
-    if (!(e instanceof Error) || !/^__exit_/.test(e.message)) throw e;
+  } catch (error) {
+    if (!(error instanceof Error) || !/^__exit_/.test(error.message)) {throw error;}
   } finally {
     process.chdir(cwd);
     exitSpy.mockRestore();
@@ -34,9 +34,10 @@ async function runCheckIn(dir: string, args: string[]): Promise<number> {
 }
 
 describe('beacio check --brownfield (AC#5)', () => {
-  it('passes (exit 0) on a patched app', async () => {
-    const work = await writePatchedApp('check-');
+  it('passes (exit 0) on the migrated synthetic app', async () => {
+    const work = syntheticBrownfieldFork('check-patched-');
     try {
+      await migrateIn(work);
       const code = await runCheckIn(work, ['--brownfield']);
       expect(code).toBe(0);
     } finally {
@@ -44,8 +45,8 @@ describe('beacio check --brownfield (AC#5)', () => {
     }
   });
 
-  it('fails (exit 1) on the unpatched app — missing iOS optionalServices + ordering', async () => {
-    const work = writeUnpatchedApp('check-');
+  it('fails (exit 1) on the unpatched synthetic app — missing grant and stale setup', async () => {
+    const work = syntheticBrownfieldFork('check-unpatched-');
     try {
       const code = await runCheckIn(work, ['--brownfield']);
       expect(code).toBe(1);

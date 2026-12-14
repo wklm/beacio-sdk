@@ -1,31 +1,30 @@
 {
   "extension-not-detected": {
     "checklist": [
-      "Confirm beacio is installed from the App Store on this iPhone.",
-      "Settings → Apps → Safari → Extensions → beacio: Allow Extension is ON and Permission → Other Websites is Allow.",
-      "Grant 'Allow on Every Website' for beacio via the aA button on the address bar → Manage Extensions → beacio.",
-      "Verify the tab is not in Private Browsing (extensions may be inert).",
-      "Page is served over HTTPS (Web Bluetooth requires a secure context).",
-      "Reload the page after toggling permissions so the extension re-injects.",
-      "Check navigator.bluetooth.getAvailability() — if it returns false, the extension is installed but not reachable on this origin."
+      "Not a Home Screen web app: an “Add to Home Screen” icon with “Open as Web App” on runs standalone (`navigator.standalone === true`, or `matchMedia('(display-mode: standalone)').matches` — the second signal also catches third-party-browser web apps on iOS 16.4+) and Safari extensions never load there — open the page in Safari, or re-add it to the Home Screen with “Open as Web App” turned off.",
+      "On a Mac: beacio's Mac app needs macOS 26.0 or later on an Apple silicon Mac. Turn its extension on, and allow it on this site, in Safari's extension settings, then reload. Skip the iPhone and iPad steps below.",
+      "Confirm beacio is installed from the App Store on this iPhone or iPad. Open Settings → Apps → Safari → Extensions → beacio. Turn on Allow Extension, then under Permissions choose Other Websites → Allow.",
+      "Check Safari extension permission on the current site and that the link is a top-level HTTPS page.",
+      "If a call reports “User has not enabled Web Bluetooth for this origin.”, activate the site in Safari. On iPhone, tap Page Menu. On iPad in full-width Safari, tap Manage Extensions in the address bar. Choose beacio → Enable Web Bluetooth and retry.",
+      "A false getAvailability() alone cannot identify the cause. Check Bluetooth and permission separately."
     ],
-    "common_fix": "Open Settings → Apps → Safari → Extensions → beacio and toggle Allow Extension ON, then grant 'Allow on Every Website'. Reload the page. navigator.bluetooth.getAvailability() should then return true."
+    "common_fix": "Open https://beacio.com/setup in Safari, allow beacio on this site and reload. Retry from a fresh tap."
   },
   "device-disconnects": {
     "checklist": [
-      "Is Safari backgrounded? iOS suspends the extension's BLE session when the tab loses focus — foreground only, or register a keep-alive via window.beacioIOS.backgroundSync.requestBackgroundConnection.",
-      "Is the peripheral in range and powered? BLE drops around 10 m / 30 ft unobstructed and when the peripheral battery dies.",
+      "Was the tab hidden? For a best-effort connection see beacio_ios_extras_guide with backgroundSync. Verify on the phone and show gaps.",
+      "Check power and range.",
       "Are you re-using a BluetoothRemoteGATTService / Characteristic handle from before a disconnect? Handles are invalidated — re-fetch after reconnect.",
       "Are you calling gatt.connect() concurrently from multiple call sites? Serialize reconnects.",
-      "Is 'gattserverdisconnected' handled with exponential-backoff reconnect logic?",
+      "Handle gattserverdisconnected. On reconnect, resubscribe and never silently replay actions.",
       "Is another app on the phone holding the peripheral? iOS multiplexes CoreBluetooth but some peripherals only accept one central."
     ],
-    "common_fix": "Add a gattserverdisconnected listener and reconnect on user interaction. For background-safe operation, register window.beacioIOS.backgroundSync.requestBackgroundConnection({ deviceId: device.id }) to have the companion app hold the link while Safari is backgrounded."
+    "common_fix": "Reconnect from a tap. Rediscover services and characteristics, then restore subscriptions. Check existing background registrations before offering one."
   },
   "gatt-operation-failed": {
     "checklist": [
       "Is the service listed in filters or optionalServices of the requestDevice() call? Access is gated by that list — SecurityError otherwise.",
-      "Does the peripheral actually expose the characteristic? Call service.getCharacteristics() and log the UUIDs the peripheral returns.",
+      "Does the peripheral expose the needed characteristic? Inspect service.getCharacteristics() locally within the selected grants.",
       "Does the characteristic support the operation you issued? Check char.properties { read, write, writeWithoutResponse, notify, indicate }.",
       "Is the handle fresh? A handle captured before a disconnect fails with NetworkError after reconnect — re-fetch service/characteristic after every gatt.connect().",
       "Did you await gatt.connect() before getPrimaryService()?",
@@ -35,13 +34,14 @@
   },
   "notifications-not-firing": {
     "checklist": [
-      "Notification permission granted? Call window.beacioIOS.backgroundSync.requestPermission() and expect 'granted' — 'denied' means the user must flip Settings → Notifications → beacio manually.",
-      "Has the beacio companion app been launched at least once? Background sync runs inside the app; registrations persist but nothing consumes them until the app has registered its background modes.",
+      "For live GATT readings, check characteristic.properties.notify or indicate. Attach characteristicvaluechanged before awaiting startNotifications() and subscribe again after reconnect. No iOS alert permission is needed for live readings.",
+      "For background alerts, is notification permission granted? Call window.beacioIOS.backgroundSync.requestPermission() and expect 'granted' — 'denied' means the user must flip Settings → Notifications → beacio manually. Without a website pass, the call rejects with a NotSupportedError. Each preview origin has its own 30 days from the first eligible pass request. Offer registration only for the exact stable production origin. Follow https://beacio.com/docs#registered-websites when intake is closed or uncertain. Send only after verifying intake is open and obtaining explicit operator approval. A device may keep a refusal for up to six hours.",
+      "Is the beacio companion app running? Background sync runs inside the app. A registration made while the app is not running rejects with a NotSupportedError, and nothing is stored. While iOS has the app suspended, a new registration rejects the same way. iOS can wake the app in the background for Bluetooth events.",
       "Is cooldownSeconds throttling your events? Minimum 5 s is enforced — set it low only if your product truly needs that rate.",
-      "Is template.url same-origin with the registering page? Cross-origin urls are dropped silently at fire time.",
+      "Omit template.url or supply a clean, absolute HTTPS URL on the registering origin. Relative and cross-origin URLs reject registration or update with SecurityError. Keep identifiers and private data out of links.",
       "Does the condition ever match? operator:'gt', threshold:150 only fires when the decoded value exceeds 150 — use 'always' or 'changed' to confirm the pipeline end-to-end.",
       "Is the peripheral actually notifying in the background? Some peripherals drop subscriptions under iOS background constraints."
     ],
-    "common_fix": "Call requestPermission() before registering, launch the beacio companion app at least once, then test with a 'changed' or 'always' operator to confirm the pipeline end-to-end before narrowing the condition."
+    "common_fix": "For live readings, check the subscription. For iOS alerts, call requestPermission() before registering, register while the beacio companion app is running, then test with a 'changed' or 'always' operator to confirm the pipeline end-to-end before narrowing the condition."
   }
 }

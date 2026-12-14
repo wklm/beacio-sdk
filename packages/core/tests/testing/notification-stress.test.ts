@@ -1,7 +1,8 @@
-import { describe, test, expect, beforeEach, afterEach } from '@jest/globals';
+import { describe, test, expect, beforeEach, afterEach } from 'vitest';
+import type {
+  MockBluetooth} from '../../src/testing';
 import {
   createMockBluetooth,
-  MockBluetooth,
   BLE_UUIDS,
   devices,
 } from '../../src/testing';
@@ -28,7 +29,7 @@ describe('E2E: Notification Stress Tests', () => {
     );
     await char.startNotifications();
 
-    const received: number[] = [];
+    const received: Array<number> = [];
     char.addEventListener('characteristicvaluechanged', ((e: Event) => {
       received.push(((e as Event & { target: { value: DataView } }).target.value).getUint8(1));
     }) as EventListener);
@@ -59,7 +60,7 @@ describe('E2E: Notification Stress Tests', () => {
     );
     await char.startNotifications();
 
-    const received: number[] = [];
+    const received: Array<number> = [];
     const listener = ((e: Event) => {
       received.push(((e as Event & { target: { value: DataView } }).target.value).getUint8(1));
     }) as EventListener;
@@ -104,8 +105,8 @@ describe('E2E: Notification Stress Tests', () => {
     await hrChar.startNotifications();
     await battChar.startNotifications();
 
-    const hrReadings: number[] = [];
-    const battReadings: number[] = [];
+    const hrReadings: Array<number> = [];
+    const battReadings: Array<number> = [];
 
     hrChar.addEventListener('characteristicvaluechanged', ((e: Event) => {
       hrReadings.push(((e as Event & { target: { value: DataView } }).target.value).getUint8(1));

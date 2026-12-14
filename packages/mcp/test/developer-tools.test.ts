@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { filterTools, ALL_TOOLS } from '../src/tool-registry.js';
-import { runBestPractices } from '../src/tools/dev/best-practices.js';
+import { parseSections, runBestPractices } from '../src/tools/dev/best-practices.js';
 import { runSearchDocs } from '../src/tools/dev/search-docs.js';
 import { runListStructure } from '../src/tools/dev/list-structure.js';
 import { runFindExamples } from '../src/tools/dev/find-examples.js';
@@ -60,6 +60,14 @@ describe('filterTools', () => {
 });
 
 describe('beacio_dev_best_practices', () => {
+  it('accepts project-specific headings and ignores headings inside code blocks', () => {
+    const content = ['# Project','## Bluetooth Low Energy','Use a tap.', '```html','## False','```','## Optional tools','SDK'].join('\n');
+    const sections = parseSections(content);
+    expect(sections.get('bluetooth-low-energy')).toContain('Use a tap.');
+    expect(sections.get('optional-tools')).toBe('SDK');
+    expect(sections.has('false')).toBe(false);
+  });
+
   it('returns content when AGENTS.md exists in cwd', () => {
     // AGENTS.md exists at repo root (the cwd during test)
     const out = runBestPractices({});

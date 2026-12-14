@@ -1,12 +1,13 @@
-import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
+import type { Mock } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-// Foreground auto-reconnect + subscription recovery on the RAW
+// REQ-SDK-13 — Foreground auto-reconnect + subscription recovery on the RAW
 // polyfilled `navigator.bluetooth` path.
 //
 // beacio's free foreground auto-reconnect engine lives on the BeacioDevice
 // wrapper (device.ts handleDisconnect/startAutoReconnect + notification-manager
-// recoverSubscriptions). Real drop-in apps — a vanilla-JS partner site, say —
-// consume the BARE global:
+// recoverSubscriptions). Real drop-in apps — a vanilla-JS site
+// (a classic-script app's main.js) — consume the BARE global:
 //   navigator.bluetooth.requestDevice(options)
 //   device.addEventListener('gattserverdisconnected', onDisconnected)  // → location.reload()
 // so NONE of that engine runs: requestDevice returns the extension's raw
@@ -35,7 +36,7 @@ function mockNavigator(value: object | undefined) {
 }
 
 async function importAuto(): Promise<void> {
-  jest.resetModules();
+  vi.resetModules();
   await import('../src/auto');
 }
 
@@ -52,11 +53,11 @@ afterEach(() => {
     writable: true,
     configurable: true,
   });
-  jest.useRealTimers();
+  vi.useRealTimers();
 });
 
 /**
- * A mock GATT characteristic whose start/stopNotifications are jest.fn()s so we
+ * A mock GATT characteristic whose start/stopNotifications are vi.fn()s so we
  * can assert re-subscription, plus the W3C EventTarget surface the notification
  * recovery path attaches its listener to.
  */
@@ -64,13 +65,13 @@ function makeMockCharacteristic() {
   const characteristic = {
     uuid: '0000180d-0000-1000-8000-00805f9b34fb',
     value: null,
-    addEventListener: jest.fn(),
-    removeEventListener: jest.fn(),
-    readValue: jest.fn(async () => characteristic.value),
-    startNotifications: jest.fn(async () => characteristic),
-    stopNotifications: jest.fn(async () => undefined),
-    writeValueWithResponse: jest.fn(async () => undefined),
-    writeValueWithoutResponse: jest.fn(async () => undefined),
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+    readValue: vi.fn(async () => characteristic.value),
+    startNotifications: vi.fn(async () => characteristic),
+    stopNotifications: vi.fn(async () => undefined),
+    writeValueWithResponse: vi.fn(async () => undefined),
+    writeValueWithoutResponse: vi.fn(async () => undefined),
   };
   return characteristic;
 }
@@ -81,7 +82,7 @@ type TestCharacteristic = ReturnType<typeof makeMockCharacteristic>;
 /** Test-local mirror of Chromium's BluetoothRemoteGATTService (uuid + getCharacteristic). */
 interface TestService {
   uuid: string;
-  getCharacteristic: jest.Mock<(uuid: string) => Promise<TestCharacteristic>>;
+  getCharacteristic: Mock<(uuid: string) => Promise<TestCharacteristic>>;
 }
 
 /**
@@ -90,18 +91,18 @@ interface TestService {
  * third_party/blink/renderer/modules/bluetooth/bluetooth_remote_gatt_server.idl.
  *
  * `connectAndDiscover` is NOT a Chromium Web Bluetooth concept: it is the
- * beacio extension's GATT fast-path. When the extension exposes it,
+ * beacio extension's GATT fast-path (REQ-SDK-13). When the extension exposes it,
  * the polyfill supervisor prefers it over connect()+getPrimaryServices(); the
  * tests deliberately assert its presence/absence, so it stays an optional,
  * clearly-typed extra here.
  */
 interface TestGattServer {
   connected: boolean;
-  connect: jest.Mock<() => Promise<TestGattServer>>;
-  disconnect: jest.Mock<() => void>;
-  getPrimaryService: jest.Mock<(uuid: string) => Promise<TestService>>;
-  getPrimaryServices: jest.Mock<() => Promise<TestService[]>>;
-  connectAndDiscover?: jest.Mock<() => Promise<TestService[]>>;
+  connect: Mock<() => Promise<TestGattServer>>;
+  disconnect: Mock<() => void>;
+  getPrimaryService: Mock<(uuid: string) => Promise<TestService>>;
+  getPrimaryServices: Mock<() => Promise<Array<TestService>>>;
+  connectAndDiscover?: Mock<() => Promise<Array<TestService>>>;
 }
 
 /**
@@ -112,9 +113,9 @@ interface TestDevice {
   id: string;
   name: string;
   gatt: TestGattServer;
-  addEventListener: jest.Mock<(type: string, listener: (ev?: Event) => void) => void>;
-  removeEventListener: jest.Mock;
-  watchAdvertisements: jest.Mock;
+  addEventListener: Mock<(type: string, listener: (ev?: Event) => void) => void>;
+  removeEventListener: Mock;
+  watchAdvertisements: Mock;
 }
 
 /** The polyfilled `navigator.bluetooth` surface the drop-in app consumes. */
@@ -127,7 +128,7 @@ interface TestBluetooth {
  * → detectPlatform() 'safari-extension') whose requestDevice returns a mock
  * BluetoothDevice with:
  *  - addEventListener('gattserverdisconnected', …) so a supervisor can hook it,
- *  - a gatt with connect()/disconnect()/connected jest.fn()s,
+ *  - a gatt with connect()/disconnect()/connected vi.fn()s,
  *  - a service → characteristic chain for startNotifications re-arming,
  *  - optionally a `connectAndDiscover` fast-path on the gatt server (AC#3).
  */
@@ -136,23 +137,23 @@ function makeExtensionNavigatorWithDevice(opts?: { withConnectAndDiscover?: bool
 
   const service: TestService = {
     uuid: characteristic.uuid,
-    getCharacteristic: jest.fn(async () => characteristic),
+    getCharacteristic: vi.fn(async () => characteristic),
   };
 
   const server: TestGattServer = {
     connected: false,
-    connect: jest.fn(async () => {
+    connect: vi.fn(async () => {
       server.connected = true;
       return server;
     }),
-    disconnect: jest.fn(() => {
+    disconnect: vi.fn(() => {
       server.connected = false;
     }),
-    getPrimaryService: jest.fn(async () => service),
-    getPrimaryServices: jest.fn(async () => [service]),
+    getPrimaryService: vi.fn(async () => service),
+    getPrimaryServices: vi.fn(async () => [service]),
   };
   if (opts?.withConnectAndDiscover) {
-    server.connectAndDiscover = jest.fn(async () => {
+    server.connectAndDiscover = vi.fn(async () => {
       server.connected = true;
       return [service];
     });
@@ -162,43 +163,43 @@ function makeExtensionNavigatorWithDevice(opts?: { withConnectAndDiscover?: bool
   // test can fire the event the way the extension's injected device would.
   const disconnectListeners: Array<(ev?: Event) => void> = [];
   const device: TestDevice = {
-    id: 'acme-thermo-1',
-    name: 'ACME THERMO 12345',
+    id: 'acme-speaker-1',
+    name: 'ACME SPEAKER 12345',
     gatt: server,
-    addEventListener: jest.fn((type: string, listener: (ev?: Event) => void) => {
-      if (type === 'gattserverdisconnected') disconnectListeners.push(listener);
+    addEventListener: vi.fn((type: string, listener: (ev?: Event) => void) => {
+      if (type === 'gattserverdisconnected') {disconnectListeners.push(listener);}
     }),
-    removeEventListener: jest.fn(),
-    watchAdvertisements: jest.fn(async () => undefined),
+    removeEventListener: vi.fn(),
+    watchAdvertisements: vi.fn(async () => undefined),
   };
 
-  const requestDevice = jest.fn(async () => device);
-  const originalQuery = jest.fn(async (descriptor: { name?: string }) => {
-    if (descriptor?.name === 'bluetooth') throw new TypeError("'bluetooth' is not a valid PermissionName");
-    return { state: 'granted', name: descriptor?.name } as { state: string; name?: string };
+  const requestDevice = vi.fn(async () => device);
+  const originalQuery = vi.fn(async (descriptor: { name?: string }) => {
+    if (descriptor?.name === 'bluetooth') {throw new TypeError("'bluetooth' is not a valid PermissionName");}
+    return { state: 'granted', name: descriptor?.name };
   });
 
   const nav = {
     beacio: {
       __beacio: true,
       requestDevice,
-      getAvailability: jest.fn(async () => true),
-      getDevices: jest.fn(async () => []),
+      getAvailability: vi.fn(async () => true),
+      getDevices: vi.fn(async () => []),
     },
     permissions: { query: originalQuery },
   };
 
   const fireDisconnect = () => {
     server.connected = false;
-    for (const listener of [...disconnectListeners]) listener({ type: 'gattserverdisconnected' } as Event);
+    for (const listener of [...disconnectListeners]) {listener({ type: 'gattserverdisconnected' } as Event);}
   };
 
   return { nav, device, server, service, characteristic, requestDevice, fireDisconnect };
 }
 
-describe('Raw polyfill foreground auto-reconnect + subscription recovery', () => {
+describe('REQ-SDK-13 — raw polyfill foreground auto-reconnect + subscription recovery', () => {
   beforeEach(() => {
-    jest.useFakeTimers();
+    vi.useFakeTimers();
   });
 
   it('re-runs gatt.connect() with backoff and re-arms active startNotifications on an UNEXPECTED drop (no app code change)', async () => {
@@ -208,12 +209,12 @@ describe('Raw polyfill foreground auto-reconnect + subscription recovery', () =>
 
     // The drop-in app consumes the BARE polyfilled global — no Beacio wrapper.
     const device = await (globalThis.navigator as unknown as { bluetooth: TestBluetooth }).bluetooth.requestDevice({
-      filters: [{ namePrefix: 'ACME THERMO' }],
+      filters: [{ namePrefix: 'ACME SPEAKER' }],
     });
     expect(requestDevice).toHaveBeenCalledTimes(1);
 
     // Initial foreground connect + an active notification subscription, exactly
-    // as a vendor telemetry path does.
+    // as an integrator's live-telemetry path (a temperature notification) does.
     const gattServer = await device.gatt.connect();
     const svc = await gattServer.getPrimaryService(characteristic.uuid);
     const ch = await svc.getCharacteristic(characteristic.uuid);
@@ -226,11 +227,11 @@ describe('Raw polyfill foreground auto-reconnect + subscription recovery', () =>
     // injected device fires gattserverdisconnected; NO disconnect() was called.
     server.connected = false;
     for (const [type, listener] of device.addEventListener.mock.calls as Array<[string, (ev?: Event) => void]>) {
-      if (type === 'gattserverdisconnected') listener({ type: 'gattserverdisconnected' } as Event);
+      if (type === 'gattserverdisconnected') {listener({ type: 'gattserverdisconnected' } as Event);}
     }
 
     // Drive the documented default backoff (1s initial) and let the chain settle.
-    await jest.advanceTimersByTimeAsync(1000);
+    await vi.advanceTimersByTimeAsync(1000);
     await flushMicrotasks();
 
     // (1) The supervisor retried the connection on the SAME gatt server.
@@ -254,9 +255,9 @@ describe('Raw polyfill foreground auto-reconnect + subscription recovery', () =>
     const connectCallsAfterIntentional = server.connect.mock.calls.length;
 
     for (const [type, listener] of device.addEventListener.mock.calls as Array<[string, (ev?: Event) => void]>) {
-      if (type === 'gattserverdisconnected') listener({ type: 'gattserverdisconnected' } as Event);
+      if (type === 'gattserverdisconnected') {listener({ type: 'gattserverdisconnected' } as Event);}
     }
-    await jest.advanceTimersByTimeAsync(5000);
+    await vi.advanceTimersByTimeAsync(5000);
     await flushMicrotasks();
 
     // No auto gatt.connect() after an intentional disconnect.
@@ -276,14 +277,14 @@ describe('Raw polyfill foreground auto-reconnect + subscription recovery', () =>
     await fastCh.startNotifications();
 
     withFastPath.fireDisconnect();
-    await jest.advanceTimersByTimeAsync(1000);
+    await vi.advanceTimersByTimeAsync(1000);
     await flushMicrotasks();
 
     expect(withFastPath.server.connectAndDiscover).toHaveBeenCalled();
     expect(withFastPath.characteristic.startNotifications.mock.calls.length).toBeGreaterThanOrEqual(2);
 
     // Fallback: no connectAndDiscover → plain connect, no error.
-    jest.resetModules();
+    vi.resetModules();
     const noFastPath = makeExtensionNavigatorWithDevice({ withConnectAndDiscover: false });
     mockNavigator(noFastPath.nav);
     await import('../src/auto');
@@ -296,7 +297,7 @@ describe('Raw polyfill foreground auto-reconnect + subscription recovery', () =>
     const connectsBefore = noFastPath.server.connect.mock.calls.length;
 
     noFastPath.fireDisconnect();
-    await jest.advanceTimersByTimeAsync(1000);
+    await vi.advanceTimersByTimeAsync(1000);
     await flushMicrotasks();
 
     expect(noFastPath.server.connectAndDiscover).toBeUndefined();
@@ -307,15 +308,15 @@ describe('Raw polyfill foreground auto-reconnect + subscription recovery', () =>
 // AC#5 — the feature is a NO-OP off the beacio runtime: a native-shaped
 // navigator (Chrome/Edge/Android) and the unsupported stub must keep
 // requestDevice untouched and attach no reconnect supervisor.
-describe('no-op off the beacio runtime (AC#5)', () => {
+describe('REQ-SDK-13 — no-op off the beacio runtime (AC#5)', () => {
   it('leaves a native (Chrome) navigator.bluetooth.requestDevice strictly untouched', async () => {
-    const requestDevice = jest.fn(async () => ({ id: 'x', gatt: { connect: jest.fn(), connected: false } }));
+    const requestDevice = vi.fn(async () => ({ id: 'x', gatt: { connect: vi.fn(), connected: false } }));
     const bluetooth = {
       requestDevice,
-      getAvailability: jest.fn(async () => true),
-      getDevices: jest.fn(async () => []),
+      getAvailability: vi.fn(async () => true),
+      getDevices: vi.fn(async () => []),
     };
-    const nav = { bluetooth, permissions: { query: jest.fn() } } as { bluetooth: object; permissions: { query: jest.Mock } };
+    const nav = { bluetooth, permissions: { query: vi.fn() } } as { bluetooth: object; permissions: { query: Mock } };
     mockNavigator(nav);
     await importAuto();
 
@@ -333,7 +334,7 @@ describe('no-op off the beacio runtime (AC#5)', () => {
     }).bluetooth;
     // The unsupported stub rejects requestDevice with NotFoundError; it must not
     // resolve a supervised device. (No beacio runtime → nothing to supervise.)
-    const error = await bluetooth.requestDevice({ acceptAllDevices: true }).catch((e: unknown) => e);
+    const error = await bluetooth.requestDevice({ acceptAllDevices: true }).catch((error_: unknown) => error_);
     expect(error).toBeInstanceOf(DOMException);
     expect((error as DOMException).name).toBe('NotFoundError');
   });

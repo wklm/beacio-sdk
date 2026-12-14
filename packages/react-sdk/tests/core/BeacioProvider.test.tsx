@@ -1,31 +1,21 @@
 import React from 'react';
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import { BeacioProvider, useBeacio } from '../../src/core/BeacioProvider';
+import type { Beacio} from '@beacio/core';
 import { BeacioDevice } from '@beacio/core';
+import { renderHookSettled, renderSettled } from '../helpers/settle';
+import { providerBluetoothFixture } from './__testsupport__/provider';
 
-const mockBluetooth = (navigator as Navigator & { bluetooth: {
-  getAvailability: jest.Mock;
-  requestDevice: jest.Mock;
-  getDevices: jest.Mock;
-  requestLEScan: jest.Mock;
-} }).bluetooth;
+describe("BeacioProvider", () => {
+  const mockBluetooth = providerBluetoothFixture();
 
-describe('BeacioProvider', () => {
-  beforeEach(() => {
-    jest.clearAllMocks();
-    mockBluetooth.getAvailability = jest.fn().mockResolvedValue(true);
-    mockBluetooth.requestDevice = jest.fn();
-    mockBluetooth.getDevices = jest.fn().mockResolvedValue([]);
-    mockBluetooth.requestLEScan = jest.fn();
-  });
-
-  it('renders children and provides context', async () => {
+it('renders children and provides context', async () => {
     const TestComponent = () => {
       const context = useBeacio();
       return <div>{context.isLoading ? 'Loading' : 'Ready'}</div>;
     };
 
-    render(
+    await renderSettled(
       <BeacioProvider>
         <div>Child</div>
         <TestComponent />
@@ -33,14 +23,14 @@ describe('BeacioProvider', () => {
     );
 
     expect(screen.getByText('Child')).toBeInTheDocument();
-    await waitFor(() => expect(screen.getByText('Ready')).toBeInTheDocument());
+    expect(screen.getByText('Ready')).toBeInTheDocument();
   });
 
-  it('tracks requested devices with BeacioDevice wrappers', async () => {
+it('tracks requested devices with BeacioDevice wrappers', async () => {
     const rawDevice = new (((globalThis as unknown) as { BluetoothDevice: new () => { id: string; name: string; gatt?: unknown } }).BluetoothDevice)();
     rawDevice.id = 'device-1';
     rawDevice.name = 'Wrapped';
-    mockBluetooth.requestDevice = jest.fn().mockResolvedValue(rawDevice);
+    mockBluetooth.requestDevice = vi.fn().mockResolvedValue(rawDevice);
 
     const TestComponent = () => {
       const { requestDevice, devices } = useBeacio();
@@ -52,22 +42,36 @@ describe('BeacioProvider', () => {
       return <div>{devices[0] instanceof BeacioDevice ? 'Wrapped device' : 'Missing device'}</div>;
     };
 
-    render(
+    await renderSettled(
       <BeacioProvider>
         <TestComponent />
       </BeacioProvider>,
     );
 
-    await waitFor(() => expect(screen.getByText('Wrapped device')).toBeInTheDocument());
+    expect(screen.getByText('Wrapped device')).toBeInTheDocument();
   });
 
-  it('reuses cached wrappers returned from getDevices', async () => {
+it('reuses cached wrappers returned from getDevices', async () => {
     const rawDevice = new (((globalThis as unknown) as { BluetoothDevice: new () => { id: string; name: string; gatt?: unknown } }).BluetoothDevice)();
     rawDevice.id = 'device-1';
     rawDevice.name = 'Cached';
-    mockBluetooth.getDevices = jest.fn().mockResolvedValue([rawDevice, rawDevice]);
 
-    const seen: BeacioDevice[][] = [];
+    // A real Beacio core already dedupes wrappers by id (wrapDevice), which
+    // would hide a broken provider cache. This stub core mints a FRESH wrapper
+    // for every entry, so only the provider's cacheDevice can make the two
+    // entries the same object.
+    const minted: Array<BeacioDevice> = [];
+    const mint = () => {
+      const wrapper = new BeacioDevice(rawDevice as unknown as BluetoothDevice);
+      minted.push(wrapper);
+      return wrapper;
+    };
+    const ble = {
+      getAvailability: vi.fn().mockResolvedValue(true),
+      getDevices: vi.fn(async () => [mint(), mint()]),
+    } as unknown as Beacio;
+
+    const seen: Array<Array<BeacioDevice>> = [];
 
     const TestComponent = () => {
       const { getDevices } = useBeacio();
@@ -81,147 +85,20 @@ describe('BeacioProvider', () => {
       return <div>Loaded</div>;
     };
 
-    render(
-      <BeacioProvider>
+    await renderSettled(
+      <BeacioProvider ble={ble}>
         <TestComponent />
       </BeacioProvider>,
     );
 
-    await waitFor(() => expect(seen[0]).toBeDefined());
-    expect(seen[0][0]).toBe(seen[0][1]);
+    expect(seen).toHaveLength(1);
+    expect(minted).toHaveLength(2);
+    expect(minted[0]).not.toBe(minted[1]);
+    expect(seen[0][0]).toBe(minted[0]);
+    expect(seen[0][1]).toBe(minted[0]);
   });
 
-  it('sets isAvailable to false and isLoading to false when getAvailability rejects', async () => {
-    mockBluetooth.getAvailability = jest.fn().mockRejectedValue(new Error('Bluetooth unavailable'));
-
-    const TestComponent = () => {
-      const { isAvailable, isLoading } = useBeacio();
-      if (isLoading) return <div>Loading</div>;
-      return <div>{isAvailable ? 'Available' : 'Unavailable'}</div>;
-    };
-
-    render(
-      <BeacioProvider>
-        <TestComponent />
-      </BeacioProvider>,
-    );
-
-    await waitFor(() => expect(screen.getByText('Unavailable')).toBeInTheDocument());
-  });
-
-  it('does not expose error when getAvailability rejects (core swallows)', async () => {
-    // Beacio.getAvailability() catches internally and returns false, so
-    // the provider's catch block never fires and error remains null.
-    mockBluetooth.getAvailability = jest.fn().mockRejectedValue(new Error('fail'));
-
-    let capturedError: unknown = 'sentinel';
-    const TestComponent = () => {
-      const { error, isLoading } = useBeacio();
-      if (!isLoading) capturedError = error;
-      return <div>{isLoading ? 'Loading' : 'Done'}</div>;
-    };
-
-    render(
-      <BeacioProvider>
-        <TestComponent />
-      </BeacioProvider>,
-    );
-
-    await waitFor(() => expect(screen.getByText('Done')).toBeInTheDocument());
-    expect(capturedError).toBeNull();
-  });
-
-  it('returns null and sets error when requestDevice fails', async () => {
-    mockBluetooth.requestDevice = jest.fn().mockRejectedValue(new Error('GATT operation failed'));
-
-    let capturedResult: BeacioDevice | null | undefined;
-    const TestComponent = () => {
-      const { requestDevice, error } = useBeacio();
-
-      React.useEffect(() => {
-        void requestDevice({ acceptAllDevices: true }).then((result) => {
-          capturedResult = result;
-        });
-      }, [requestDevice]);
-
-      return <div>{error ? `Error: ${error.message}` : 'No error'}</div>;
-    };
-
-    render(
-      <BeacioProvider>
-        <TestComponent />
-      </BeacioProvider>,
-    );
-
-    await waitFor(() => expect(screen.getByText(/Error:/)).toBeInTheDocument());
-    expect(capturedResult).toBeNull();
-  });
-
-  /**
-   * Render a provider whose child fires one requestDevice() and reports the
-   * provider's `error` as text. Resolves only once the requestDevice promise
-   * has SETTLED, so an assertion can never pass by out-racing the setError
-   * commit (the initial render also shows "No error").
-   */
-  const renderRequestDeviceOnce = async () => {
-    let settled = false;
-    let capturedResult: BeacioDevice | null | undefined;
-
-    const TestComponent = () => {
-      const { requestDevice, error } = useBeacio();
-
-      React.useEffect(() => {
-        void requestDevice({ acceptAllDevices: true }).then((result) => {
-          capturedResult = result;
-          settled = true;
-        });
-      }, [requestDevice]);
-
-      return <div>{error ? `Error(${error.code}): ${error.message}` : 'No error'}</div>;
-    };
-
-    render(
-      <BeacioProvider>
-        <TestComponent />
-      </BeacioProvider>,
-    );
-
-    await waitFor(() => expect(settled).toBe(true));
-    return { getResult: () => capturedResult };
-  };
-
-  // Web Bluetooth OVERLOADS NotFoundError: Chromium maps CHOOSER_CANCELLED,
-  // NO_BLUETOOTH_ADAPTER, CHOSEN_DEVICE_VANISHED and friends all onto
-  // NotFoundError (third_party/blink/renderer/modules/bluetooth/bluetooth_error.cc
-  // lines 148-178). The ONLY discriminator between "user dismissed the chooser"
-  // and a genuine failure is the message, and the beacio polyfill reproduces
-  // Chromium's cancellation string verbatim (src/extension/page-bootstrap.ts:384,
-  // src/beacio/api/bluetooth.ts:563). These two tests pin BOTH sides of that
-  // fork, so a suppression fix can never degrade into "swallow every error".
-  it('does not set error on user cancellation (NotFoundError)', async () => {
-    mockBluetooth.requestDevice = jest.fn().mockRejectedValue(
-      new DOMException('User cancelled the requestDevice() chooser.', 'NotFoundError'),
-    );
-
-    const { getResult } = await renderRequestDeviceOnce();
-
-    expect(mockBluetooth.requestDevice).toHaveBeenCalled();
-    expect(getResult()).toBeNull();
-    expect(screen.getByText('No error')).toBeInTheDocument();
-  });
-
-  it('DOES set error when a NotFoundError is a genuine failure, not a cancellation', async () => {
-    mockBluetooth.requestDevice = jest.fn().mockRejectedValue(
-      new DOMException("User selected a device that doesn't exist anymore.", 'NotFoundError'),
-    );
-
-    const { getResult } = await renderRequestDeviceOnce();
-
-    expect(getResult()).toBeNull();
-    expect(screen.getByText(/^Error\(DEVICE_NOT_FOUND\):/)).toBeInTheDocument();
-  });
-
-  it('tracks multiple devices from successive requestDevice calls', async () => {
+it('tracks multiple devices from successive requestDevice calls', async () => {
     const makeRawDevice = (id: string, name: string) => {
       const d = new (((globalThis as unknown) as { BluetoothDevice: new () => { id: string; name: string; gatt?: unknown } }).BluetoothDevice)();
       d.id = id;
@@ -230,7 +107,7 @@ describe('BeacioProvider', () => {
     };
 
     let callCount = 0;
-    mockBluetooth.requestDevice = jest.fn().mockImplementation(() => {
+    mockBluetooth.requestDevice = vi.fn().mockImplementation(() => {
       callCount++;
       return Promise.resolve(makeRawDevice(`device-${callCount}`, `Device ${callCount}`));
     });
@@ -248,20 +125,20 @@ describe('BeacioProvider', () => {
       return <div>Count: {devices.length}</div>;
     };
 
-    render(
+    await renderSettled(
       <BeacioProvider>
         <TestComponent />
       </BeacioProvider>,
     );
 
-    await waitFor(() => expect(screen.getByText('Count: 2')).toBeInTheDocument());
+    expect(screen.getByText('Count: 2')).toBeInTheDocument();
   });
 
-  it('does not duplicate a device with the same id on repeated requestDevice calls', async () => {
+it('does not duplicate a device with the same id on repeated requestDevice calls', async () => {
     const rawDevice = new (((globalThis as unknown) as { BluetoothDevice: new () => { id: string; name: string; gatt?: unknown } }).BluetoothDevice)();
     rawDevice.id = 'device-dup';
     rawDevice.name = 'Duplicate';
-    mockBluetooth.requestDevice = jest.fn().mockResolvedValue(rawDevice);
+    mockBluetooth.requestDevice = vi.fn().mockResolvedValue(rawDevice);
 
     const TestComponent = () => {
       const { requestDevice, devices } = useBeacio();
@@ -276,18 +153,18 @@ describe('BeacioProvider', () => {
       return <div>Count: {devices.length}</div>;
     };
 
-    render(
+    await renderSettled(
       <BeacioProvider>
         <TestComponent />
       </BeacioProvider>,
     );
 
-    await waitFor(() => expect(mockBluetooth.requestDevice).toHaveBeenCalledTimes(2));
+    expect(mockBluetooth.requestDevice).toHaveBeenCalledTimes(2);
     expect(screen.getByText('Count: 1')).toBeInTheDocument();
   });
 
-  it('provides a stable context reference across re-renders', async () => {
-    const snapshots: ReturnType<typeof useBeacio>[] = [];
+it('provides a stable context reference across re-renders', async () => {
+    const snapshots: Array<ReturnType<typeof useBeacio>> = [];
 
     const TestComponent = () => {
       const context = useBeacio();
@@ -295,13 +172,13 @@ describe('BeacioProvider', () => {
       return <div>Render {snapshots.length}</div>;
     };
 
-    const { rerender } = render(
+    const { rerender } = await renderSettled(
       <BeacioProvider>
         <TestComponent />
       </BeacioProvider>,
     );
 
-    await waitFor(() => expect(screen.getByText(/Render/)).toBeInTheDocument());
+    expect(screen.getByText(/Render/)).toBeInTheDocument();
 
     rerender(
       <BeacioProvider>
@@ -309,41 +186,39 @@ describe('BeacioProvider', () => {
       </BeacioProvider>,
     );
 
-    await waitFor(() => expect(snapshots.length).toBeGreaterThanOrEqual(2));
+    expect(snapshots.length).toBeGreaterThanOrEqual(2);
     // requestDevice callback should be referentially stable between renders
-    const last = snapshots[snapshots.length - 1];
-    const prev = snapshots[snapshots.length - 2];
+    const last = snapshots.at(-1);
+    const prev = snapshots.at(-2);
+    if (last === undefined || prev === undefined) {throw new Error('expected two render snapshots');}
     expect(last.requestDevice).toBe(prev.requestDevice);
     expect(last.stopScan).toBe(prev.stopScan);
   });
 
-  it('throws when useBeacio is used outside of BeacioProvider', () => {
+it('throws when useBeacio is used outside of BeacioProvider', () => {
     const TestComponent = () => {
       useBeacio();
       return <div>Should not render</div>;
     };
 
-    // Suppress the expected error boundary output
-    const spy = jest.spyOn(console, 'error').mockImplementation(() => {});
-
+    // tests/setup.ts's console.error is already silent; replacing or restoring
+    // it would blind the act() guard.
     expect(() => {
       render(<TestComponent />);
     }).toThrow('useBeacio must be used within a BeacioProvider');
-
-    spy.mockRestore();
   });
 
-  it('cleans up event listener on unmount', async () => {
-    const addSpy = jest.spyOn(window, 'addEventListener');
-    const removeSpy = jest.spyOn(window, 'removeEventListener');
+it('cleans up event listener on unmount', async () => {
+    const addSpy = vi.spyOn(window, 'addEventListener');
+    const removeSpy = vi.spyOn(window, 'removeEventListener');
 
-    const { unmount } = render(
+    const { unmount } = await renderSettled(
       <BeacioProvider>
         <div>Child</div>
       </BeacioProvider>,
     );
 
-    await waitFor(() => expect(addSpy).toHaveBeenCalledWith('beacio:extension:ready', expect.any(Function)));
+    expect(addSpy).toHaveBeenCalledWith('beacio:extension:ready', expect.any(Function));
 
     unmount();
 
@@ -353,34 +228,40 @@ describe('BeacioProvider', () => {
     removeSpy.mockRestore();
   });
 
-  it('exposes error from getDevices failure and returns previous devices', async () => {
-    const rawDevice = new (((globalThis as unknown) as { BluetoothDevice: new () => { id: string; name: string; gatt?: unknown } }).BluetoothDevice)();
-    rawDevice.id = 'device-1';
-    rawDevice.name = 'First';
-    mockBluetooth.requestDevice = jest.fn().mockResolvedValue(rawDevice);
-
-    const TestComponent = () => {
-      const { requestDevice, getDevices, devices, error } = useBeacio();
-
-      React.useEffect(() => {
-        void (async () => {
-          await requestDevice({ acceptAllDevices: true });
-          // Now make getDevices fail
-          mockBluetooth.getDevices = jest.fn().mockRejectedValue(new Error('Network error'));
-          await getDevices();
-          // Should return existing devices as fallback
-        })();
-      }, [requestDevice, getDevices]);
-
-      return <div>{error ? `Err: ${error.message}` : `Devices: ${devices.length}`}</div>;
+// The action callbacks read the device list from a ref that must be
+  // written in step with every devices update. If getDevices() stopped writing
+  // it, a later requestDevice() would append to a stale list (dropping the
+  // fetched devices) and a failed getDevices() would fall back to a stale list.
+  it('requestDevice and the getDevices fallback build on the latest fetched list', async () => {
+    const makeRawDevice = (id: string) => {
+      const d = new (((globalThis as unknown) as { BluetoothDevice: new () => { id: string; name: string; gatt?: unknown } }).BluetoothDevice)();
+      d.id = id;
+      d.name = id;
+      return d;
     };
+    const paired = makeRawDevice('device-paired');
+    const picked = makeRawDevice('device-picked');
+    mockBluetooth.getDevices = vi.fn().mockResolvedValue([paired]);
+    mockBluetooth.requestDevice = vi.fn().mockResolvedValue(picked);
 
-    render(
-      <BeacioProvider>
-        <TestComponent />
-      </BeacioProvider>,
-    );
+    const { result } = await renderHookSettled(() => useBeacio(), { wrapper: BeacioProvider });
 
-    await waitFor(() => expect(screen.getByText(/Err: Network error/)).toBeInTheDocument());
+    let fetched: Array<BeacioDevice> = [];
+    let requested: BeacioDevice | null = null;
+    await act(async () => {
+      fetched = await result.current.getDevices();
+      requested = await result.current.requestDevice({ acceptAllDevices: true });
+    });
+    expect(fetched.map((d) => d.id)).toEqual(['device-paired']);
+    expect(result.current.devices).toEqual([fetched[0], requested]);
+
+    mockBluetooth.getDevices = vi.fn().mockRejectedValue(new Error('Network error'));
+    let fallback: Array<BeacioDevice> = [];
+    await act(async () => {
+      fallback = await result.current.getDevices();
+    });
+    expect(result.current.error?.message).toMatch(/Network error/);
+    expect(fallback).toBe(result.current.devices);
+    expect(fallback).toEqual([fetched[0], requested]);
   });
 });

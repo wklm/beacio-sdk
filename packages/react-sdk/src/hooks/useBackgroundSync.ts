@@ -25,7 +25,7 @@ export function useBackgroundSync(
   const autoFetch = options.autoFetch ?? false;
 
   const [permissionState, setPermissionState] = useState<NotificationPermissionState | null>(null);
-  const [registrations, setRegistrations] = useState<BackgroundRegistration[]>([]);
+  const [registrations, setRegistrations] = useState<Array<BackgroundRegistration>>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<BeacioError | null>(null);
 
@@ -47,7 +47,7 @@ export function useBackgroundSync(
 
   // autoFetch: fetch registrations on mount
   useEffect(() => {
-    if (!autoFetch || !isSupported) return;
+    if (!autoFetch || !isSupported) {return;}
 
     let cancelled = false;
 
@@ -75,7 +75,7 @@ export function useBackgroundSync(
 
   const requestPermission = useCallback(async (): Promise<NotificationPermissionState | null> => {
     if (!isSupported) {
-      if (mountedRef.current) setError(UNSUPPORTED_ERROR);
+      if (mountedRef.current) {setError(UNSUPPORTED_ERROR);}
       return null;
     }
 
@@ -91,9 +91,9 @@ export function useBackgroundSync(
         setIsLoading(false);
       }
       return state;
-    } catch (err) {
+    } catch (error_) {
       if (mountedRef.current) {
-        setError(BeacioError.from(err));
+        setError(BeacioError.from(error_));
         setIsLoading(false);
       }
       return null;
@@ -104,7 +104,7 @@ export function useBackgroundSync(
     connectionOptions: BackgroundConnectionOptions,
   ): Promise<BackgroundRegistration | null> => {
     if (!isSupported) {
-      if (mountedRef.current) setError(UNSUPPORTED_ERROR);
+      if (mountedRef.current) {setError(UNSUPPORTED_ERROR);}
       return null;
     }
 
@@ -120,9 +120,9 @@ export function useBackgroundSync(
         setIsLoading(false);
       }
       return registration;
-    } catch (err) {
+    } catch (error_) {
       if (mountedRef.current) {
-        setError(BeacioError.from(err));
+        setError(BeacioError.from(error_));
         setIsLoading(false);
       }
       return null;
@@ -133,7 +133,7 @@ export function useBackgroundSync(
     notificationOptions: CharacteristicNotificationOptions,
   ): Promise<BackgroundRegistration | null> => {
     if (!isSupported) {
-      if (mountedRef.current) setError(UNSUPPORTED_ERROR);
+      if (mountedRef.current) {setError(UNSUPPORTED_ERROR);}
       return null;
     }
 
@@ -149,9 +149,9 @@ export function useBackgroundSync(
         setIsLoading(false);
       }
       return registration;
-    } catch (err) {
+    } catch (error_) {
       if (mountedRef.current) {
-        setError(BeacioError.from(err));
+        setError(BeacioError.from(error_));
         setIsLoading(false);
       }
       return null;
@@ -162,7 +162,7 @@ export function useBackgroundSync(
     scanOptions: BeaconScanningOptions,
   ): Promise<BackgroundRegistration | null> => {
     if (!isSupported) {
-      if (mountedRef.current) setError(UNSUPPORTED_ERROR);
+      if (mountedRef.current) {setError(UNSUPPORTED_ERROR);}
       return null;
     }
 
@@ -178,18 +178,18 @@ export function useBackgroundSync(
         setIsLoading(false);
       }
       return registration;
-    } catch (err) {
+    } catch (error_) {
       if (mountedRef.current) {
-        setError(BeacioError.from(err));
+        setError(BeacioError.from(error_));
         setIsLoading(false);
       }
       return null;
     }
   }, [isSupported]);
 
-  const list = useCallback(async (): Promise<BackgroundRegistration[]> => {
+  const list = useCallback(async (): Promise<Array<BackgroundRegistration>> => {
     if (!isSupported) {
-      if (mountedRef.current) setError(UNSUPPORTED_ERROR);
+      if (mountedRef.current) {setError(UNSUPPORTED_ERROR);}
       return [];
     }
 
@@ -205,9 +205,9 @@ export function useBackgroundSync(
         setIsLoading(false);
       }
       return result;
-    } catch (err) {
+    } catch (error_) {
       if (mountedRef.current) {
-        setError(BeacioError.from(err));
+        setError(BeacioError.from(error_));
         setIsLoading(false);
       }
       return [];
@@ -216,7 +216,7 @@ export function useBackgroundSync(
 
   const unregister = useCallback(async (registrationId: string): Promise<void> => {
     if (!isSupported) {
-      if (mountedRef.current) setError(UNSUPPORTED_ERROR);
+      if (mountedRef.current) {setError(UNSUPPORTED_ERROR);}
       return;
     }
 
@@ -231,9 +231,9 @@ export function useBackgroundSync(
         setRegistrations(prev => prev.filter(r => r.id !== registrationId));
         setIsLoading(false);
       }
-    } catch (err) {
+    } catch (error_) {
       if (mountedRef.current) {
-        setError(BeacioError.from(err));
+        setError(BeacioError.from(error_));
         setIsLoading(false);
       }
     }
@@ -244,7 +244,7 @@ export function useBackgroundSync(
     template: Partial<NotificationTemplate>,
   ): Promise<void> => {
     if (!isSupported) {
-      if (mountedRef.current) setError(UNSUPPORTED_ERROR);
+      if (mountedRef.current) {setError(UNSUPPORTED_ERROR);}
       return;
     }
 
@@ -258,9 +258,9 @@ export function useBackgroundSync(
       if (mountedRef.current) {
         setIsLoading(false);
       }
-    } catch (err) {
+    } catch (error_) {
       if (mountedRef.current) {
-        setError(BeacioError.from(err));
+        setError(BeacioError.from(error_));
         setIsLoading(false);
       }
     }

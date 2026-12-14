@@ -1,7 +1,7 @@
-import { describe, expect, it } from '@jest/globals';
+import { describe, expect, it } from 'vitest';
 import { parseHeartRate } from '../../src/profiles/heart-rate';
 
-function makeDataView(bytes: number[]): DataView {
+function makeDataView(bytes: Array<number>): DataView {
   return new DataView(new Uint8Array(bytes).buffer);
 }
 
@@ -99,7 +99,7 @@ describe('parseHeartRate', () => {
   it('parses 16-bit heart rate at max value (65535)', () => {
     // flags=0x01 (16-bit), HR = 0xFFFF = 65535 (little-endian)
     const result = parseHeartRate(makeDataView([0x01, 0xFF, 0xFF]));
-    expect(result.bpm).toBe(65535);
+    expect(result.bpm).toBe(65_535);
   });
 
   it('parses 16-bit heart rate with value fitting in 8 bits', () => {
@@ -111,7 +111,7 @@ describe('parseHeartRate', () => {
   it('parses energy expended with large value', () => {
     // flags=0x08 (energy present), 8-bit HR=60, energy=65535 (0xFF, 0xFF)
     const result = parseHeartRate(makeDataView([0x08, 60, 0xFF, 0xFF]));
-    expect(result.energyExpended).toBe(65535);
+    expect(result.energyExpended).toBe(65_535);
   });
 
   it('parses energy expended of zero', () => {
@@ -143,7 +143,7 @@ describe('parseHeartRate', () => {
     // flags=0x10 (RR present), HR=70, RR=65535 (0xFF, 0xFF)
     const result = parseHeartRate(makeDataView([0x10, 70, 0xFF, 0xFF]));
     expect(result.rrIntervals).toHaveLength(1);
-    expect(result.rrIntervals[0]).toBeCloseTo(65535 / 1024);
+    expect(result.rrIntervals[0]).toBeCloseTo(65_535 / 1024);
   });
 
   it('ignores trailing odd byte when RR flag is set', () => {

@@ -1,5 +1,6 @@
 import troubleshootData from '../data/troubleshoot.json' with { type: 'json' };
-import { docsUrl, ToolInputError, type ToolDefinition } from './_common.js';
+import { docsUrl, ToolInputError } from './_common.js';
+import type { ToolDefinition } from './_common.js';
 
 export const TOPICS = [
   'extension-not-detected',
@@ -14,18 +15,18 @@ interface TroubleshootInput {
 }
 
 interface TroubleshootOutput {
-  checklist: string[];
+  checklist: Array<string>;
   common_fix: string;
   source_url: string;
 }
 
-type Entry = { checklist: string[]; common_fix: string };
+type Entry = { checklist: Array<string>; common_fix: string };
 const DATA = troubleshootData as Record<Topic, Entry>;
 
 export function runTroubleshoot(input: TroubleshootInput): TroubleshootOutput {
   if (!TOPICS.includes(input.topic)) {
-    throw new ToolInputError(
-      `topic must be one of ${TOPICS.join(', ')}; got ${String(input.topic)}`,
+    throw new ToolInputError('invalid_arguments',
+      `topic must be one of ${TOPICS.join(', ')}`,
     );
   }
   const entry = DATA[input.topic];

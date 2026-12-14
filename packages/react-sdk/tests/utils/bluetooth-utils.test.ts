@@ -64,6 +64,12 @@ describe('bluetooth-utils', () => {
       expect(getCharacteristicDisplayName('battery_level')).toBe('Battery Level');
     });
 
+    // `current_time` is service 0x1805 AND characteristic 0x2A2B.
+    it('names a SIG name shared with a service as the characteristic', () => {
+      expect(getCharacteristicDisplayName('current_time')).toBe('Current Time');
+      expect(getServiceDisplayName('current_time')).toBe('Current Time');
+    });
+
     it('should return the raw input for unknown / garbage characteristics', () => {
       expect(getCharacteristicDisplayName('0x9999')).toBe('0x9999');
       expect(getCharacteristicDisplayName('custom-uuid')).toBe('custom-uuid');

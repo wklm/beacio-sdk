@@ -19,51 +19,63 @@
  *     rule plus a per-package dist content-ignore (replacing the old directory-
  *     exclusion form) in .gitignore.
  *
- * tsup's minified output is byte-reproducible for the same source + esbuild
+ * tsdown's minified output is byte-reproducible for the same source + esbuild
  * version (verified: two back-to-back `npm run build -w packages/core` runs
  * produce identical sha384 for both bundles), so a fresh `build:packages` in CI
  * reproduces the exact bytes the committed integrity.json was generated from —
  * the drift check below does NOT spuriously fail across rebuilds. It FAILS iff
- * the committed integrity.json is stale (bundles changed, table not regenerated)
- * OR tampered (a bundle byte or the table's digest was hand-edited).
+ * the on-disk integrity.json is stale (bundles changed, table not regenerated)
+ * OR tampered (a bundle byte or the table's digest was hand-edited). In the gates
+ * build:packages regenerates the table first, so a stale COMMITTED copy is caught
+ * by `npm run check:integrity-json` (a git diff against the index), not here.
  *
- * THIS TEST BINDS THREE INVARIANTS
- *   (a) `dist/integrity.json` EXISTS and is the committed artifact (not a stray).
+ * THIS TEST BINDS FIVE INVARIANTS
+ *   (a) `dist/integrity.json` EXISTS. That it is the committed artifact (not a
+ *       stray) is check:integrity-json's job: it fails when the table is untracked
+ *       or differs from the index.
  *   (b) The table carries a `sha384` entry for each of `auto.mjs` and
  *       `browser-auto.global.js`, plus the `version` it was generated against.
- *   (c) Each committed digest EXACTLY matches `sha384(<freshly built bundle>)`.
+ *   (c) Each on-disk digest EXACTLY matches `sha384(<freshly built bundle>)`.
  *       A mismatch is either drift (regenerate via `npm run build -w packages/core`)
  *       or tamper (restore the bundle from git) — both are SRI-critical: a
  *       wrong digest ships a pin the browser will reject against the real bytes.
+ *   (d) U3: the table carries NO `generatedAt` wall clock. A committed artifact
+ *       must not embed build-time state (closure decision 7.2c).
+ *   (e) U3: regenerating the table is a FIXED POINT — running
+ *       `scripts/generate-integrity.mjs` over an unchanged tree rewrites the same
+ *       bytes, so `build:packages` never dirties the working tree.
  *
  * RED-arms (adversarial): flipping one byte of `dist/auto.mjs`, OR editing the
- * committed `integrity.json`'s `auto.mjs.sha384` to a wrong value, MUST turn this
+ * on-disk `integrity.json`'s `auto.mjs.sha384` to a wrong value, MUST turn this
  * suite RED — proving the test binds on the real hash, not a tautology.
  *
- * jsdom; @jest/globals import style (project_jest_globals_import_gotcha).
- * Node builtins via require() (ts-jest emits CommonJS), typed by @types/node
+ * jsdom; vitest import style (explicit test imports).
+ * Node builtins, typed by @types/node
  * through tests/tsconfig.json.
  *
  * Run via
  *   npm --prefix packages/core test -- sri-integrity-table
  * The gate runs build:packages before test:packages, so the dist bundles (and the
- * freshly-regenerated integrity.json) exist by the time this runs.
+ * freshly-regenerated integrity.json) exist by the time this runs — check:integrity-json,
+ * between the two, is what compares that regenerated table with the committed one.
  */
-import { beforeAll, describe, expect, it } from '@jest/globals';
+import { beforeAll, describe, expect, it } from 'vitest';
 
-const { existsSync, readFileSync } = require('fs');
-const { createHash } = require('crypto');
-const path = require('path');
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
+import path from 'node:path';
 
 const ROOT = path.resolve(__dirname, '..');
 const DIST = path.join(ROOT, 'dist');
 const INTEGRITY_JSON = path.join(DIST, 'integrity.json');
+const GENERATOR = path.join(ROOT, 'scripts', 'generate-integrity.mjs');
 const PKG_JSON = path.join(ROOT, 'package.json');
 
 const ENTRIES = ['auto.mjs', 'browser-auto.global.js'] as const;
 type EntryName = (typeof ENTRIES)[number];
 
-function sha384(bytes: string | ArrayBufferView): string {
+function sha384(bytes: string | NodeJS.ArrayBufferView): string {
   return createHash('sha384').update(bytes).digest('base64');
 }
 
@@ -80,7 +92,6 @@ function readBundle(name: EntryName) {
 describe('W15 SRI-01 — @beacio/core dist/integrity.json drift guard', () => {
   let table: {
     version: string;
-    generatedAt?: string;
     entries: Record<EntryName, { sha384: string; size: number }>;
   };
   let tableVersion: string;
@@ -94,7 +105,7 @@ describe('W15 SRI-01 — @beacio/core dist/integrity.json drift guard', () => {
       );
     }
     // Fail loudly if the build barrier was skipped (bundles must exist too).
-    for (const name of ENTRIES) readBundle(name);
+    for (const name of ENTRIES) {readBundle(name);}
 
     table = JSON.parse(readFileSync(INTEGRITY_JSON, 'utf8'));
     const pkg = JSON.parse(readFileSync(PKG_JSON, 'utf8'));
@@ -144,4 +155,21 @@ describe('W15 SRI-01 — @beacio/core dist/integrity.json drift guard', () => {
       expect(table.entries[name].size).toBe(bundle.length);
     },
   );
+
+  // (d) U3 — no wall clock in a committed artifact (closure decision 7.2c).
+  it('U3 — the committed table carries no generatedAt wall-clock field', () => {
+    expect(Object.hasOwn(table, 'generatedAt')).toBe(false);
+  });
+
+  // (e) U3 — regeneration is a fixed point: a rebuild over an unchanged tree must
+  // rewrite byte-identical content, so `build:packages` never dirties the tree.
+  // The pre-run bytes are restored ONLY when they differ, so the green path writes
+  // nothing.
+  it('U3 — regenerating the table rewrites byte-identical content (fixed point)', () => {
+    const before: Buffer = readFileSync(INTEGRITY_JSON);
+    execFileSync(process.execPath, [GENERATOR], { cwd: ROOT, stdio: 'pipe' });
+    const after: Buffer = readFileSync(INTEGRITY_JSON);
+    if (!before.equals(after)) {writeFileSync(INTEGRITY_JSON, before);}
+    expect(after.toString('utf8')).toBe(before.toString('utf8'));
+  });
 });

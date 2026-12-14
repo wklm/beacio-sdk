@@ -1,14 +1,17 @@
-import { z, type ZodRawShape } from 'zod';
+import { z } from 'zod';
+import type { ZodRawShape } from 'zod';
 import type { ParsedFlags } from './modes.js';
-import { installPlanTool, runInstallPlan, FRAMEWORKS, PACKAGE_MANAGERS } from './tools/install-plan.js';
-import { patchExistingAppTool, runPatchExistingApp } from './tools/patch-existing-app.js';
-import { verifyIntegrationTool, runVerifyIntegration } from './tools/verify-integration.js';
-import { exampleTool, runExample, PROFILES } from './tools/example.js';
+import { installPlanTool, runInstallPlan, FRAMEWORKS, PACKAGE_MANAGERS, INTENTS, installOutput } from './tools/install-plan.js';
+import { patchExistingAppTool, runPatchExistingApp, patchSchema, patchOutput } from './tools/patch-existing-app.js';
+import { verifyIntegrationTool, runVerifyIntegration, verifySchema, verifyOutput } from './tools/verify-integration.js';
+import { exampleTool, runExample, PROFILES, exampleOutput } from './tools/example.js';
 import { detectIOSSupportTool, runDetectIOSSupport } from './tools/detect-ios-support.js';
-import { premiumGuideTool, runPremiumGuide, PREMIUM_APIS } from './tools/premium-guide.js';
+import { iosExtrasGuideTool, runIOSExtrasGuide, IOS_EXTRAS_APIS, guideSchema } from './tools/ios-extras-guide.js';
+import { prepareRegistrationRequestTool, registrationRequestSchema, registrationOutput } from './tools/prepare-registration-request.js';
 import { troubleshootTool, runTroubleshoot, TOPICS } from './tools/troubleshoot.js';
+import { reportDraftTool, reportInput, reportOutput } from './tools/report-draft.js';
 import { specCitationTool, runSpecCitation } from './tools/spec-citation.js';
-import { bestPracticesTool, runBestPractices, BEST_PRACTICES_TOPICS } from './tools/dev/best-practices.js';
+import { bestPracticesTool, runBestPractices } from './tools/dev/best-practices.js';
 import { searchDocsTool, runSearchDocs } from './tools/dev/search-docs.js';
 import { listStructureTool, runListStructure } from './tools/dev/list-structure.js';
 import { findExamplesTool, runFindExamples } from './tools/dev/find-examples.js';
@@ -18,37 +21,28 @@ export interface ToolEntry {
   title: string;
   description: string;
   inputSchema: ZodRawShape;
+  outputSchema?: ZodRawShape;
   run: (input: Record<string, unknown>) => unknown;
   mode: 'consumer' | 'developer';
   isReadOnly: boolean;
+  /** Restricted to client-side use even if a different transport becomes available. */
   isLocalOnly: boolean;
+  acceptsUserSource: boolean;
+  /** Reads the caller's filesystem outside the bundled reference data. */
+  readsWorkspace: boolean;
   isExperimental: boolean;
 }
 
 const installPlanSchema = z.object({
-  framework: z.enum(FRAMEWORKS),
-  package_manager: z.enum(PACKAGE_MANAGERS),
-  include_premium: z.boolean().optional(),
-});
-
-const patchExistingAppSchema = z.object({
-  entry_html: z.string().min(1).describe('Full text of the app entry HTML (e.g. the served index.html).'),
-  entry_js: z.string().min(1).describe('Full text of the JS module that runs the requestDevice() flow.'),
-  html_path: z.string().min(1).describe('Repo-relative path of the entry HTML the edits target.'),
-  js_path: z.string().min(1).describe('Repo-relative path of the requestDevice() JS module the edits target.'),
-});
-
-const verifyIntegrationSchema = z.object({
-  framework: z.enum(FRAMEWORKS),
+  framework: z.enum(FRAMEWORKS).optional(),
   package_manager: z.enum(PACKAGE_MANAGERS).optional(),
-  mode: z.enum(['greenfield', 'brownfield']).optional().describe(
-    'greenfield (default): scaffolded-app correctness. brownfield: an already-written app — checks iOS-branch optionalServices, bootstrap-before-gate ordering, and no active-path third-party-browser string.',
-  ),
+  intent: z.enum(INTENTS).optional().describe('Infer from the task. Use peripheral when a peer should connect to the phone, nearby for visible advertisements, beacons for background alerts from advertisements and background for a connection while hidden.'),
+  include_ios_extras: z.boolean().optional().describe('Expand the included feature guide with stop and fallback details.'),
 });
 
 const exampleSchema = z.object({ profile: z.enum(PROFILES) });
 
-const premiumGuideSchema = z.object({ api: z.enum(PREMIUM_APIS) });
+const iosExtrasGuideSchema = z.object({ api: z.enum(IOS_EXTRAS_APIS) });
 
 const troubleshootSchema = z.object({ topic: z.enum(TOPICS) });
 
@@ -56,15 +50,16 @@ const specCitationSchema = z.object({
   method: z
     .string()
     .min(1)
+    .max(256)
     .describe('Fully-qualified Web Bluetooth method, e.g. "navigator.bluetooth.requestDevice".'),
 });
 
 const bestPracticesSchema = z.object({
-  topic: z.enum(BEST_PRACTICES_TOPICS).optional().describe('Topic section to filter by.'),
+  topic: z.string().trim().min(1).optional().describe('Section from topics_available in this project. Omit to read the file and list headings.'),
 });
 
 const searchDocsSchema = z.object({
-  query: z.string().min(1).describe('Search query string for finding relevant documentation topics.'),
+  query: z.string().min(1).max(512).describe('Search query string for finding relevant documentation topics.'),
 });
 
 const listStructureSchema = z.object({
@@ -74,41 +69,59 @@ const listStructureSchema = z.object({
 });
 
 const findExamplesSchema = z.object({
-  query: z.string().min(1).describe('Search query string for finding relevant source files and examples.'),
+  query: z.string().min(1).max(512).describe('Search query string for finding relevant source files and examples.'),
 });
 
-export const ALL_TOOLS: ToolEntry[] = [
+const treeNode = z.object({
+  name: z.string(),
+  path: z.string(),
+  type: z.enum(['file', 'directory']),
+  get children(): z.ZodOptional<z.ZodArray<typeof treeNode>> {
+    return z.array(treeNode).optional();
+  },
+});
+
+export const ALL_TOOLS: Array<ToolEntry> = [
   {
     name: installPlanTool.name,
     title: installPlanTool.title,
     description: installPlanTool.description,
     inputSchema: installPlanSchema.shape,
+    outputSchema: installOutput.shape,
     run: (input) => runInstallPlan(installPlanSchema.parse(input)),
     mode: 'consumer',
     isReadOnly: true,
     isLocalOnly: false,
+    acceptsUserSource: false,
+    readsWorkspace: false,
     isExperimental: false,
   },
   {
     name: patchExistingAppTool.name,
     title: patchExistingAppTool.title,
     description: patchExistingAppTool.description,
-    inputSchema: patchExistingAppSchema.shape,
-    run: (input) => runPatchExistingApp(patchExistingAppSchema.parse(input)),
+    inputSchema: patchSchema.shape,
+    outputSchema: patchOutput.shape,
+    run: (input) => runPatchExistingApp(patchSchema.parse(input)),
     mode: 'consumer',
     isReadOnly: true,
-    isLocalOnly: false,
+    isLocalOnly: true,
+    acceptsUserSource: true,
+    readsWorkspace: false,
     isExperimental: false,
   },
   {
     name: verifyIntegrationTool.name,
     title: verifyIntegrationTool.title,
     description: verifyIntegrationTool.description,
-    inputSchema: verifyIntegrationSchema.shape,
-    run: (input) => runVerifyIntegration(verifyIntegrationSchema.parse(input)),
+    inputSchema: verifySchema.shape,
+    outputSchema: verifyOutput.shape,
+    run: (input) => runVerifyIntegration(verifySchema.parse(input)),
     mode: 'consumer',
     isReadOnly: true,
-    isLocalOnly: false,
+    isLocalOnly: true,
+    acceptsUserSource: true,
+    readsWorkspace: false,
     isExperimental: false,
   },
   {
@@ -116,10 +129,13 @@ export const ALL_TOOLS: ToolEntry[] = [
     title: exampleTool.title,
     description: exampleTool.description,
     inputSchema: exampleSchema.shape,
+    outputSchema: exampleOutput.shape,
     run: (input) => runExample(exampleSchema.parse(input)),
     mode: 'consumer',
     isReadOnly: true,
     isLocalOnly: false,
+    acceptsUserSource: false,
+    readsWorkspace: false,
     isExperimental: false,
   },
   {
@@ -127,21 +143,41 @@ export const ALL_TOOLS: ToolEntry[] = [
     title: detectIOSSupportTool.title,
     description: detectIOSSupportTool.description,
     inputSchema: {},
+    outputSchema: { detection_snippet: z.string(), global_name: z.literal('window.beacioIOS'), notes: z.array(z.string()), source_url: z.url() },
     run: () => runDetectIOSSupport(),
     mode: 'consumer',
     isReadOnly: true,
     isLocalOnly: false,
+    acceptsUserSource: false,
+    readsWorkspace: false,
     isExperimental: false,
   },
   {
-    name: premiumGuideTool.name,
-    title: premiumGuideTool.title,
-    description: premiumGuideTool.description,
-    inputSchema: premiumGuideSchema.shape,
-    run: (input) => runPremiumGuide(premiumGuideSchema.parse(input)),
+    name: iosExtrasGuideTool.name,
+    title: iosExtrasGuideTool.title,
+    description: iosExtrasGuideTool.description,
+    inputSchema: iosExtrasGuideSchema.shape,
+    outputSchema: guideSchema.shape,
+    run: (input) => runIOSExtrasGuide(iosExtrasGuideSchema.parse(input)),
     mode: 'consumer',
     isReadOnly: true,
     isLocalOnly: false,
+    acceptsUserSource: false,
+    readsWorkspace: false,
+    isExperimental: false,
+  },
+  {
+    name: prepareRegistrationRequestTool.name,
+    title: prepareRegistrationRequestTool.title,
+    description: prepareRegistrationRequestTool.description,
+    inputSchema: registrationRequestSchema.shape,
+    outputSchema: registrationOutput.shape,
+    run: (input) => prepareRegistrationRequestTool.run(registrationRequestSchema.parse(input)),
+    mode: 'consumer',
+    isReadOnly: true,
+    isLocalOnly: true,
+    acceptsUserSource: false,
+    readsWorkspace: false,
     isExperimental: false,
   },
   {
@@ -149,10 +185,27 @@ export const ALL_TOOLS: ToolEntry[] = [
     title: troubleshootTool.title,
     description: troubleshootTool.description,
     inputSchema: troubleshootSchema.shape,
+    outputSchema: { checklist: z.array(z.string()), common_fix: z.string(), source_url: z.url() },
     run: (input) => runTroubleshoot(troubleshootSchema.parse(input)),
     mode: 'consumer',
     isReadOnly: true,
     isLocalOnly: false,
+    acceptsUserSource: false,
+    readsWorkspace: false,
+    isExperimental: false,
+  },
+  {
+    name: reportDraftTool.name,
+    title: reportDraftTool.title,
+    description: reportDraftTool.description,
+    inputSchema: reportInput.shape,
+    outputSchema: reportOutput.shape,
+    run: reportDraftTool.run,
+    mode: 'consumer',
+    isReadOnly: true,
+    isLocalOnly: true,
+    acceptsUserSource: false,
+    readsWorkspace: false,
     isExperimental: false,
   },
   {
@@ -160,10 +213,13 @@ export const ALL_TOOLS: ToolEntry[] = [
     title: specCitationTool.title,
     description: specCitationTool.description,
     inputSchema: specCitationSchema.shape,
+    outputSchema: { spec_url: z.url(), summary: z.string(), caveats: z.array(z.string()), source_url: z.url() },
     run: (input) => runSpecCitation(specCitationSchema.parse(input)),
     mode: 'consumer',
     isReadOnly: true,
     isLocalOnly: false,
+    acceptsUserSource: false,
+    readsWorkspace: false,
     isExperimental: false,
   },
   {
@@ -171,10 +227,13 @@ export const ALL_TOOLS: ToolEntry[] = [
     title: bestPracticesTool.title,
     description: bestPracticesTool.description,
     inputSchema: bestPracticesSchema.shape,
+    outputSchema: { content: z.string(), topics_available: z.array(z.string()), source_file: z.string() },
     run: (input) => runBestPractices(bestPracticesSchema.parse(input)),
     mode: 'developer',
     isReadOnly: true,
     isLocalOnly: true,
+    acceptsUserSource: false,
+    readsWorkspace: true,
     isExperimental: false,
   },
   {
@@ -182,10 +241,16 @@ export const ALL_TOOLS: ToolEntry[] = [
     title: searchDocsTool.title,
     description: searchDocsTool.description,
     inputSchema: searchDocsSchema.shape,
+    outputSchema: {
+      query: z.string(),
+      results: z.array(z.object({ topic: z.string(), url: z.url(), snippet: z.string(), relevance: z.number() })),
+    },
     run: (input) => runSearchDocs(searchDocsSchema.parse(input)),
     mode: 'developer',
     isReadOnly: true,
     isLocalOnly: false,
+    acceptsUserSource: false,
+    readsWorkspace: false,
     isExperimental: false,
   },
   {
@@ -193,10 +258,15 @@ export const ALL_TOOLS: ToolEntry[] = [
     title: listStructureTool.title,
     description: listStructureTool.description,
     inputSchema: listStructureSchema.shape,
+    outputSchema: {
+      tree: treeNode, root_path: z.string(), depth: z.number(), file_count: z.number(), dir_count: z.number(),
+    },
     run: (input) => runListStructure(listStructureSchema.parse(input)),
     mode: 'developer',
     isReadOnly: true,
     isLocalOnly: true,
+    acceptsUserSource: false,
+    readsWorkspace: true,
     isExperimental: false,
   },
   {
@@ -204,19 +274,27 @@ export const ALL_TOOLS: ToolEntry[] = [
     title: findExamplesTool.title,
     description: findExamplesTool.description,
     inputSchema: findExamplesSchema.shape,
+    outputSchema: {
+      query: z.string(),
+      matches: z.array(z.object({
+        file: z.string(), line: z.number(), snippet: z.string(), category: z.string(), relevance: z.number(),
+      })),
+    },
     run: (input) => runFindExamples(findExamplesSchema.parse(input)),
     mode: 'developer',
     isReadOnly: true,
     isLocalOnly: true,
+    acceptsUserSource: false,
+    readsWorkspace: false,
     isExperimental: false,
   },
 ];
 
-export function filterTools(tools: ToolEntry[], flags: ParsedFlags): ToolEntry[] {
+export function filterTools(tools: Array<ToolEntry>, flags: ParsedFlags): Array<ToolEntry> {
   let filtered = tools;
 
   filtered = filtered.filter((t) => {
-    if (flags.mode === 'consumer') return t.mode === 'consumer';
+    if (flags.mode === 'consumer') {return t.mode === 'consumer';}
     return true;
   });
 

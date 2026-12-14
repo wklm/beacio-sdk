@@ -48,6 +48,8 @@
  *   mock.reset()
  */
 
+import type { MockDeviceOptions } from './mocks/device';
+
 export {
   MockBluetooth,
   createMockBluetooth,
@@ -100,7 +102,7 @@ export const BLE_UUIDS = {
 /** Pre-configured device factories for common test scenarios */
 export const devices = {
   /** Heart rate sensor with notification support */
-  heartRate(name = 'Mock HR Sensor'): import('./mocks/device').MockDeviceOptions {
+  heartRate(name = 'Mock HR Sensor'): MockDeviceOptions {
     return {
       name,
       serviceUUIDs: [BLE_UUIDS.services.HEART_RATE],
@@ -125,7 +127,7 @@ export const devices = {
   },
 
   /** Battery service device */
-  battery(name = 'Mock Battery Device'): import('./mocks/device').MockDeviceOptions {
+  battery(name = 'Mock Battery Device'): MockDeviceOptions {
     return {
       name,
       serviceUUIDs: [BLE_UUIDS.services.BATTERY],
@@ -145,7 +147,7 @@ export const devices = {
   },
 
   /** Device with multiple services */
-  full(name = 'Mock Full Device'): import('./mocks/device').MockDeviceOptions {
+  full(name = 'Mock Full Device'): MockDeviceOptions {
     return {
       name,
       serviceUUIDs: [

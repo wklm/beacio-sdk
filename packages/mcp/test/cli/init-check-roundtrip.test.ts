@@ -1,104 +1,87 @@
+import policy from '../../src/data/agent-guidance.json' with { type: 'json' };
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import * as fs from 'fs';
-import * as os from 'os';
-import * as path from 'path';
+import { mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { init } from '../../src/cli/commands/init.js';
+import { updateGuidance } from '../../src/cli/commands/guidance.js';
 import { check } from '../../src/cli/commands/check.js';
-import { fileURLToPath } from 'node:url';
 
-// DERIVED, never frozen: the npm SDK version is locked to the App Store
-// MARKETING_VERSION (U-VER-02), so a hardcoded pin here would need hand-editing
-// every release — the very drift the lockstep removes. Reading @beacio/core's own
-// version keeps this asserting "init emits the version we are shipping" forever.
-const CANONICAL_BOOTSTRAP = (() => {
-  const packagesDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
-  const version = JSON.parse(
-    fs.readFileSync(path.join(packagesDir, 'core', 'package.json'), 'utf-8'),
-  ).version as string;
-  return `https://cdn.beacio.com/@beacio/core@${version}/dist/auto.mjs`;
-})();
-
-/**
- * Producer/consumer parity guard for PR-REVIEW.md M4 + CDN-01 (W4).
- *
- * `beacio init` (html path) writes the canonical M7-pinned
- * `cdn.beacio.com/@beacio/core@<version>/dist/auto.mjs` ESM import tag (the same URL
- * `beacio_install_plan` emits on the html+cdn path). `beacio check` must be able
- * to detect exactly what `init` writes — otherwise a project scaffolded with
- * `init` fails `check` with a false negative. This is the durable regression
- * test the review requires: scaffold via init() into a temp fixture, then assert
- * check() passes (does not call process.exit).
- */
-describe('init -> check round-trip (html)', () => {
-  let fixtureDir: string;
-  let originalCwd: string;
-  let cwdSpy: ReturnType<typeof vi.spyOn>;
-  let exitSpy: ReturnType<typeof vi.spyOn>;
-  let logSpy: ReturnType<typeof vi.spyOn>;
-
+describe('init and check', () => {
+  let dir: string;
+  let printed: ReturnType<typeof vi.spyOn>;
   beforeEach(() => {
-    originalCwd = process.cwd();
-    fixtureDir = fs.mkdtempSync(path.join(os.tmpdir(), 'beacio-cli-rt-'));
-
-    // A pure-HTML project: an index.html and no package.json. detectFramework()
-    // returns 'html' for this layout, so init() injects the CDN <script> tag.
-    fs.writeFileSync(
-      path.join(fixtureDir, 'index.html'),
-      '<!doctype html>\n<html>\n<head><title>Fixture</title></head>\n<body>\n  <h1>hi</h1>\n</body>\n</html>\n'
-    );
-
-    // Both commands read process.cwd(); point it at the fixture.
-    cwdSpy = vi.spyOn(process, 'cwd').mockReturnValue(fixtureDir);
-    // check() calls process.exit(1) on failure — make that throw so the test
-    // surfaces a failure instead of tearing down the worker.
-    exitSpy = vi.spyOn(process, 'exit').mockImplementation(((code?: number) => {
-      throw new Error(`process.exit(${code}) called`);
-    }) as never);
-    logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+    dir = mkdtempSync(join(tmpdir(), 'beacio-init-'));
+    vi.spyOn(process, 'cwd').mockReturnValue(dir);
+    vi.spyOn(process, 'exit').mockImplementation(code => { throw new Error('exit ' + code); });
+    printed = vi.spyOn(console, 'log').mockImplementation(() => {});
   });
-
   afterEach(() => {
-    cwdSpy.mockRestore();
-    exitSpy.mockRestore();
-    logSpy.mockRestore();
-    process.chdir(originalCwd);
-    fs.rmSync(fixtureDir, { recursive: true, force: true });
+    vi.restoreAllMocks();
+    rmSync(dir, { recursive: true, force: true });
   });
 
-  it('init(html) writes a snippet that check() detects as passing', async () => {
+  function applyGuidance() {
+    const plan = updateGuidance(dir, { apply: false, remove: false, force: false });
+    if (!plan.applyArgs) {throw new Error('Expected a reviewable change');}
+    return init(plan.applyArgs);
+  }
+
+  it('creates one working page in an empty directory, then leaves it intact', async () => {
     await init([]);
-
-    // Sanity: init actually injected the canonical CDN one-liner (CDN-01).
-    const html = fs.readFileSync(path.join(fixtureDir, 'index.html'), 'utf-8');
-    expect(html).toContain(CANONICAL_BOOTSTRAP);
-    expect(html).not.toContain('https://beacio.com/beacio.js');
-
-    // check() must NOT exit(1); if it does, the exit mock throws and fails here.
-    await expect(check([])).resolves.toBeUndefined();
-    expect(exitSpy).not.toHaveBeenCalled();
-
-    // And it reported the all-clear line, not a failure list.
-    const printed = logSpy.mock.calls.map((c) => String(c[0])).join('\n');
-    expect(printed).toContain('All checks passed');
-  });
-
-  it('check() fails (exit 1) on an html fixture that has NO beacio snippet', async () => {
-    // Control: a bare index.html with no init run must still fail, proving the
-    // round-trip success above is caused by init's write, not a vacuous pass.
-    await expect(check([])).rejects.toThrow('process.exit(1)');
-    expect(exitSpy).toHaveBeenCalledWith(1);
-  });
-
-  it('init(html) emits the canonical M7-pinned cdn.beacio.com bootstrap (NOT the stale apex shortener)', async () => {
-    // CDN-01 regression guard: the docs / MCP install-plan / @beacio/skill all
-    // reference `https://cdn.beacio.com/@beacio/core@<version>/dist/auto.mjs` (full
-    // semver, cdn Worker 302s). `beacio init` (html) must emit the SAME canonical
-    // URL — emitting the legacy `https://beacio.com/beacio.js` apex shortener
-    // here would desync init from install-plan + leave the marquee copy-paste
-    // one-liner loading nothing.
+    const file = join(dir, 'index.html');
+    const page = readFileSync(file, 'utf8');
+    expect(page).toContain('navigator.bluetooth.requestDevice');
+    expect(page).not.toContain('cdn.beacio.com');
     await init([]);
-    const html = fs.readFileSync(path.join(fixtureDir, 'index.html'), 'utf-8');
-    expect(html).toContain(CANONICAL_BOOTSTRAP);
-    expect(html).not.toContain('https://beacio.com/beacio.js');
+    expect(readdirSync(dir)).toEqual(['index.html']);
+    expect(readFileSync(file, 'utf8')).toBe(page);
+    await check([]);
+    await check(['--brownfield']);
+    expect(process.exit).not.toHaveBeenCalled();
+  });
+
+  it('never overwrites existing HTML or reports readiness for an empty page', async () => {
+    writeFileSync(join(dir, 'index.html'), '<main>Existing project</main>');
+    await init([]);
+    expect(readFileSync(join(dir, 'index.html'), 'utf8')).toBe('<main>Existing project</main>');
+    await expect(check([])).rejects.toThrow('exit 1');
+  });
+
+  it('can start a page after optional project instructions', async () => {
+    await applyGuidance();
+    const instructions = readFileSync(join(dir, 'AGENTS.md'), 'utf8');
+    expect(instructions).toContain('window.beacioIOS.peripheral without a chooser');
+    expect(instructions).toContain(policy.consent);
+    expect(instructions).toContain(policy.phone);
+    await init([]);
+    await check([]);
+    expect(readFileSync(join(dir, 'AGENTS.md'), 'utf8')).toBe(instructions);
+  });
+
+  it('previews AGENTS.md separately and appends exactly once while preserving existing rules', async () => {
+    const file = join(dir, 'AGENTS.md');
+    const original = '# Project\r\nKeep the existing stack.';
+    writeFileSync(file, original);
+    await init(['--agents']);
+    expect(readFileSync(file, 'utf8')).toBe(original);
+    expect(printed).toHaveBeenCalledWith(expect.stringContaining('navigator.bluetooth'));
+    await applyGuidance();
+    const after = readFileSync(file, 'utf8');
+    expect(after.startsWith(original + '\r\n\r\n')).toBe(true);
+    expect(after).toContain('premium.md');
+    expect(after).toContain('offline with beacio preview dist');
+    expect(after).toContain('independent Stop');
+    await init(['--agents', '--apply']);
+    expect(readFileSync(file, 'utf8')).toBe(after);
+    expect(readdirSync(dir)).toEqual(['AGENTS.md']);
+  });
+
+  it('refuses to append project instructions through a link', async () => {
+    const target = join(dir, 'other.md');
+    writeFileSync(target, '# Other');
+    symlinkSync(target, join(dir, 'AGENTS.md'));
+    await expect(init(['--agents', '--apply'])).rejects.toThrow('regular project file');
+    expect(readFileSync(target, 'utf8')).toBe('# Other');
   });
 });

@@ -1,25 +1,40 @@
 {
-  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-07-09/server.schema.json",
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "com.beacio/mcp",
-  "description": "MCP server for Web Bluetooth on iOS Safari: scaffolding, UUID lookup, extension detection.",
-  "status": "active",
-  "version": "2.1.0",
+  "title": "beacio — Web Bluetooth for iPhone Safari",
+  "description": "Build BLE web apps in iPhone Safari with Web Bluetooth, background alerts and GATT peripheral mode.",
+  "websiteUrl": "https://beacio.com/mcp",
   "repository": {
     "url": "https://github.com/wklm/beacio-sdk",
     "source": "github",
     "subfolder": "packages/mcp"
   },
+  "version": "2.2.4",
   "packages": [
     {
+      "registryType": "npm",
       "identifier": "@beacio/mcp",
-      "version": "2.1.0",
+      "version": "2.2.4",
+      "runtimeHint": "npx",
       "transport": {
         "type": "stdio"
       },
-      "registryType": "npm",
-      "registryBaseUrl": "https://registry.npmjs.org",
-      "runtimeHint": "npx"
+      "runtimeArguments": [
+        {
+          "type": "positional",
+          "value": "--yes"
+        },
+        {
+          "type": "positional",
+          "value": "--package"
+        }
+      ],
+      "packageArguments": [
+        {
+          "type": "positional",
+          "value": "beacio-mcp"
+        }
+      ]
     }
-  ],
-  "websiteUrl": "https://beacio.com"
+  ]
 }

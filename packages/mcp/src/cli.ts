@@ -8,16 +8,16 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { buildServer } from './server.js';
 import { parseFlags } from './flags.js';
 
-const args = process.argv.slice(2);
+const args = new Set(process.argv.slice(2));
 
-if (args.includes('--help') || args.includes('-h')) {
+if (args.has('--help') || args.has('-h')) {
   process.stderr.write(
     `Usage: beacio-mcp [options]\n\nOptions:\n  --consumer                   Consumer tool visibility mode (default)\n  --developer                  Developer tool visibility mode (includes all tools)\n  --read-only                  Expose only read-only tools\n  --local-only                 Expose only local tools\n  -E, --experimental-tool <name>  Enable a specific experimental tool (repeatable)\n  --help, -h                   Show this help message\n  --version, -v                Print version and exit\n`,
   );
   process.exit(0);
 }
 
-if (args.includes('--version') || args.includes('-v')) {
+if (args.has('--version') || args.has('-v')) {
   const require = createRequire(import.meta.url);
   const pkg = require('../package.json') as { version: string };
   process.stdout.write(`${pkg.version}\n`);
@@ -37,7 +37,7 @@ let shuttingDown = false;
 
 async function shutdown(signal: string) {
   // AIDEV-NOTE: intentionally no logging on stdout — stdio transport owns it.
-  if (shuttingDown) return;
+  if (shuttingDown) {return;}
   shuttingDown = true;
 
   void setTimeout(() => {
@@ -53,15 +53,17 @@ async function shutdown(signal: string) {
   }
 }
 
-process.on('SIGTERM', () => shutdown('SIGTERM'));
-process.on('SIGINT', () => shutdown('SIGINT'));
+process.on('SIGTERM', () => { void shutdown('SIGTERM'); });
+process.on('SIGINT', () => { void shutdown('SIGINT'); });
 
 process.on('unhandledRejection', (reason) => {
   console.error('[beacio-mcp] unhandled rejection:', reason);
   process.exit(1);
 });
 
-main().catch((err) => {
-  console.error('[beacio-mcp] fatal:', err);
+try {
+  await main();
+} catch (error) {
+  console.error('[beacio-mcp] fatal:', error);
   process.exit(1);
-});
+}

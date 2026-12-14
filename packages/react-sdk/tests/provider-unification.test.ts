@@ -1,6 +1,5 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import * as ReactSdk from '../src/index';
 
 // AIDEV-NOTE: Provider unification guard (B10-c, §4.3(c) of the simplification
 // plan; D5 RESOLVED = consolidate repo-side). Before this change there were TWO
@@ -15,9 +14,6 @@ import * as ReactSdk from '../src/index';
 
 const REPO = join(__dirname, '..', '..', '..'); // packages/react-sdk/tests -> repo root
 
-// The single unified provider lives in @beacio/react.
-const EXPORTED = new Set(Object.keys(ReactSdk));
-
 // First-party surfaces that must NOT reference the removed @beacio/detect/react
 // subpath. Generated dist/ output and business content under outreach/ are
 // excluded (dist is rebuilt by the gate; outreach is off-limits).
@@ -26,22 +22,20 @@ const SURFACES = [
   'packages/core/detect/AGENTS.md',
   'packages/skill/SKILL.md',
   'packages/mcp/src/cli/commands/init.ts', // B10-e: the CLI merged into @beacio/mcp
-  'website-src/public/docs.md',
-  'website-src/pages/docs.html',
-  'sdk-public/wiki/Extension-Detection.md',
+  // Source-repo-only surfaces: website-src/ is not mirrored to public-sdk.
+  ...(existsSync(join(REPO, 'website-src'))
+    ? [
+        'website-src/public/docs.md',
+        'website-src/pages/docs.html',
+        // docs.html is a shell plus these parts (scripts/ci/lib/index-page.mjs).
+        ...readdirSync(join(REPO, 'website-src', 'partials'))
+          .filter((name) => /^docs-[\w-]+\.html$/.test(name))
+          .map((name) => `website-src/partials/${name}`),
+      ]
+    : []),
 ];
 
 describe('provider unification onto @beacio/react (B10-c)', () => {
-  it('the unified provider + hook are the @beacio/react named exports', () => {
-    expect(EXPORTED.has('BeacioProvider')).toBe(true);
-    expect(EXPORTED.has('useBeacio')).toBe(true);
-  });
-
-  it('the redundant detect detection-only provider source is deleted', () => {
-    const detectReact = join(REPO, 'packages', 'detect', 'src', 'react.tsx');
-    expect(existsSync(detectReact)).toBe(false);
-  });
-
   it('the former @beacio/detect package is gone (folded into @beacio/core in B10-d)', () => {
     // B10-d merged detect INTO core: the standalone package no longer exists, so
     // neither a `./react` nor a `./detect` subpath can carry a stray provider.
@@ -54,12 +48,12 @@ describe('provider unification onto @beacio/react (B10-c)', () => {
   });
 
   it('no first-party surface imports the provider from the removed @beacio/detect/react subpath', () => {
-    const offenders: string[] = [];
+    const offenders: Array<string> = [];
     for (const rel of SURFACES) {
       const abs = join(REPO, rel);
-      if (!existsSync(abs)) continue;
+      expect(existsSync(abs)).toBe(true);
       const text = readFileSync(abs, 'utf8');
-      if (text.includes('@beacio/detect/react')) offenders.push(rel);
+      if (text.includes('@beacio/detect/react')) {offenders.push(rel);}
     }
     expect(offenders).toEqual([]);
   });

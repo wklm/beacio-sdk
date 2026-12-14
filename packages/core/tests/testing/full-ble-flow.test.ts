@@ -1,7 +1,8 @@
-import { describe, test, expect, beforeEach, afterEach } from '@jest/globals';
+import { describe, test, expect, beforeEach, afterEach } from 'vitest';
+import type {
+  MockBluetooth} from '../../src/testing';
 import {
   createMockBluetooth,
-  MockBluetooth,
   BLE_UUIDS,
   devices,
 } from '../../src/testing';
@@ -43,7 +44,7 @@ describe('E2E: Full BLE Flow', () => {
 
       // Start notifications
       await char.startNotifications();
-      const readings: number[] = [];
+      const readings: Array<number> = [];
       char.addEventListener('characteristicvaluechanged', ((e: Event) => {
         readings.push(((e as Event & { target: { value: DataView } }).target.value).getUint8(1));
       }) as EventListener);
@@ -151,14 +152,14 @@ describe('E2E: Full BLE Flow', () => {
     test('two peers can advertise independently while one remains connected', async () => {
       const connectedPeer = mock.addDevice(devices.heartRate('Connected Peer'));
       const beaconPeer = mock.addDevice(devices.battery('Beacon Peer'));
-      const seen: string[] = [];
+      const seen: Array<string> = [];
 
       mock.addEventListener('advertisementreceived', ((event: Event) => {
         const adv = event as Event & { device?: BluetoothDevice };
         if (adv.device?.name) {
           seen.push(adv.device.name);
         }
-      }) as EventListener);
+      }));
 
       const scan = await mock.requestLEScan({ acceptAllAdvertisements: true });
 

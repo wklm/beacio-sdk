@@ -28,15 +28,15 @@ export function parseRawBytes(value: BufferSource): DataView {
 
 type UUIDLike = string;
 type Capability = 'read' | 'write' | 'writeWithoutResponse' | 'notify';
-type CapabilitySet = readonly Capability[];
+type CapabilitySet = ReadonlyArray<Capability>;
 
 type CharacteristicReadConfig<T> = {
-  capabilities: readonly ['read'] | readonly ['read', ...Capability[]];
+  capabilities: readonly ['read'] | readonly ['read', ...Array<Capability>];
   parse: (dv: DataView) => T;
 };
 
 type CharacteristicWriteConfig<W> = {
-  capabilities: readonly ['write'] | readonly ['writeWithoutResponse'] | readonly ['write', ...Capability[]] | readonly ['writeWithoutResponse', ...Capability[]];
+  capabilities: readonly ['write'] | readonly ['writeWithoutResponse'] | readonly ['write', ...Array<Capability>] | readonly ['writeWithoutResponse', ...Array<Capability>];
   serialize: (value: W) => BufferSource;
 };
 
@@ -46,14 +46,18 @@ type CharacteristicReadWriteConfig<T, W> = {
     | readonly ['read', 'writeWithoutResponse']
     | readonly ['write', 'read']
     | readonly ['writeWithoutResponse', 'read']
-    | readonly ['read', 'write', ...Capability[]]
-    | readonly ['read', 'writeWithoutResponse', ...Capability[]]
-    | readonly ['write', 'read', ...Capability[]]
-    | readonly ['writeWithoutResponse', 'read', ...Capability[]];
+    | readonly ['read', 'write', ...Array<Capability>]
+    | readonly ['read', 'writeWithoutResponse', ...Array<Capability>]
+    | readonly ['write', 'read', ...Array<Capability>]
+    | readonly ['writeWithoutResponse', 'read', ...Array<Capability>];
   parse: (dv: DataView) => T;
   serialize: (value: W) => BufferSource;
 };
 
+/**
+ * @public packages/mcp/test/profile-snippets.test.ts compiles a source string that imports it, which
+ *   knip cannot follow.
+ */
 export type CharacteristicDefinition<TRead = never, TWrite = never> = {
   uuid: UUIDLike;
 } & (
@@ -96,7 +100,7 @@ function hasCapability(capabilities: CapabilitySet, capability: Capability): boo
 export abstract class BaseProfile {
   protected device: BeacioDevice;
   protected abstract readonly service: string;
-  private cleanups: (() => void)[] = [];
+  private cleanups: Array<() => void> = [];
 
   constructor(device: BeacioDevice) {
     this.device = device;
@@ -214,18 +218,35 @@ export abstract class BaseProfile {
  * Decode a `beacio:overflow` {@link Event} (a `CustomEvent` whose `detail` carries
  * the native bounded-queue eviction metadata) into a typed
  * {@link NativeOverflowEvent}. Each field is `undefined` when the native bridge
- * omitted it (forward-compat guard); a conforming bridge supplies all four. Total
- * and side-effect-free — never throws on a malformed or detail-less event.
+ * omitted it or supplied a malformed/unsafe value. Public custom events can be
+ * forged; a throwing accessor is treated as an absent field too.
  */
-function decodeNativeOverflow(event: Event): NativeOverflowEvent {
-  const detail = (event as CustomEvent).detail as unknown;
-  const meta = (detail && typeof detail === 'object') ? (detail as Record<string, unknown>) : {};
+function decodeNativeOverflow(event: Event): ParsedNativeOverflow {
+  let detail: unknown;
+  try { detail = (event as CustomEvent<unknown>).detail; } catch { /* absent */ }
+  const lostCount = overflowCounter(detail, 'lostCount');
   return {
-    evictedCount: typeof meta.evictedCount === 'number' ? meta.evictedCount : undefined,
-    queueCapacity: typeof meta.queueCapacity === 'number' ? meta.queueCapacity : undefined,
-    seq: typeof meta.seq === 'number' ? meta.seq : undefined,
-    timestamp: typeof meta.timestamp === 'number' ? meta.timestamp : undefined,
+    ...(lostCount === undefined ? {} : { lostCount }),
+    evictedCount: overflowCounter(detail, 'evictedCount'),
+    queueCapacity: overflowCounter(detail, 'queueCapacity'),
+    seq: overflowCounter(detail, 'seq'),
+    timestamp: overflowCounter(detail, 'timestamp'),
   };
+}
+
+declare const counter: unique symbol;
+type ParsedCounter = number & { readonly [counter]: true };
+export type ParsedNativeOverflow = { readonly [K in keyof NativeOverflowEvent]: ParsedCounter | undefined };
+
+function overflowCounter(detail: unknown, key: keyof NativeOverflowEvent): ParsedCounter | undefined {
+  if (typeof detail !== 'object' || detail === null) {return undefined;}
+  try {
+    const value: unknown = Reflect.get(detail, key);
+    return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
+      ? value as ParsedCounter : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 type DefinedProfileInstance<C extends Record<string, AnyCharacteristicDefinition>> = BaseProfile & {
@@ -251,12 +272,12 @@ export interface DefinedProfile<C extends Record<string, AnyCharacteristicDefini
 export function defineProfile<C extends Record<string, AnyCharacteristicDefinition>>(
   config: ProfileConfig<C>,
 ): DefinedProfile<C> {
-  const serviceUUID = resolveUUID(config.service);
+  const serviceUUID = resolveUUID(config.service, 'service');
   const characteristics = Object.fromEntries(
     Object.entries(config.characteristics).map(([name, definition]) => {
       const canonical = {
         ...definition,
-        uuid: resolveUUID(definition.uuid),
+        uuid: resolveUUID(definition.uuid, 'characteristic'),
       };
 
       if (hasCapability(canonical.capabilities, 'read') && typeof (canonical as { parse?: unknown }).parse !== 'function') {
@@ -324,5 +345,5 @@ export function defineProfile<C extends Record<string, AnyCharacteristicDefiniti
   }
 }
 
-  return GeneratedProfile as unknown as DefinedProfile<C>;
+  return GeneratedProfile;
 }

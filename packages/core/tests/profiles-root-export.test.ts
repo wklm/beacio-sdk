@@ -17,7 +17,7 @@
  *   - parseHeartRate decodes the real frame the reported band sends.
  */
 
-import { describe, expect, it } from '@jest/globals';
+import { describe, expect, it } from 'vitest';
 
 import {
   HeartRateProfile,
@@ -31,9 +31,13 @@ import {
   defineProfile,
   deriveOptionalServices,
 } from '../src/index';
-import * as profilesSubpath from '../src/profiles';
+import {
+  BatteryProfile as SubpathBatteryProfile,
+  HeartRateProfile as SubpathHeartRateProfile,
+  parseHeartRate as subpathParseHeartRate,
+} from '../src/profiles';
 
-function frame(...bytes: number[]): DataView {
+function frame(...bytes: Array<number>): DataView {
   return new DataView(new Uint8Array(bytes).buffer);
 }
 
@@ -55,9 +59,9 @@ describe('@beacio/core root barrel — profiles', () => {
   });
 
   it('root and subpath resolve to the SAME binding, never a divergent copy', () => {
-    expect(HeartRateProfile).toBe(profilesSubpath.HeartRateProfile);
-    expect(parseHeartRate).toBe(profilesSubpath.parseHeartRate);
-    expect(BatteryProfile).toBe(profilesSubpath.BatteryProfile);
+    expect(HeartRateProfile).toBe(SubpathHeartRateProfile);
+    expect(parseHeartRate).toBe(subpathParseHeartRate);
+    expect(BatteryProfile).toBe(SubpathBatteryProfile);
   });
 
   it('decodes the frame the reported CIRQA Smart Band actually sends', () => {

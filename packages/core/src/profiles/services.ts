@@ -7,7 +7,7 @@ import { resolveUUID } from '../uuid';
  * service UUIDs into `optionalServices`.
  */
 export interface ProfileWithServices {
-  readonly services: readonly string[];
+  readonly services: ReadonlyArray<string>;
 }
 
 /**
@@ -15,7 +15,7 @@ export interface ProfileWithServices {
  * profile class carrying a static `services` array, or a raw list of service
  * names / 4-8-hex / full 128-bit UUID strings.
  */
-export type OptionalServicesSource = ProfileWithServices | readonly string[];
+export type OptionalServicesSource = ProfileWithServices | ReadonlyArray<string>;
 
 function isProfileWithServices(source: OptionalServicesSource): source is ProfileWithServices {
   return !Array.isArray(source) && Array.isArray((source as ProfileWithServices).services);
@@ -30,7 +30,7 @@ function isProfileWithServices(source: OptionalServicesSource): source is Profil
  *
  * This retires the hand-maintained parallel `optionalServices` lists a multi-
  * device integration would otherwise keep in sync: declare the profiles (or a
- * raw service-UUID array) once and derive the list.
+ * vendor bundle such as `YOUR_BRAND_SERVICES`) once and derive the list.
  *
  * Pure and idempotent: `deriveOptionalServices(deriveOptionalServices(x))` equals
  * `deriveOptionalServices(x)`, because the output is already canonical UUIDs that
@@ -49,7 +49,7 @@ function isProfileWithServices(source: OptionalServicesSource): source is Profil
  * const device = await ble.requestDevice({ acceptAllDevices: true, optionalServices });
  * ```
  */
-export function deriveOptionalServices(...sources: OptionalServicesSource[]): string[] {
+export function deriveOptionalServices(...sources: Array<OptionalServicesSource>): Array<string> {
   const merged = new Set<string>();
   for (const source of sources) {
     const services = isProfileWithServices(source) ? source.services : source;

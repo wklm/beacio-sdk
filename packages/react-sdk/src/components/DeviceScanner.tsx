@@ -1,4 +1,4 @@
-import React, { useState, useCallback, useEffect } from 'react';
+import React, { useState, useCallback, useEffect, useRef } from 'react';
 import type { BeacioDevice } from '@beacio/core';
 import { useScan } from '../hooks/useScan';
 import { useDevice } from '../hooks/useDevice';
@@ -6,7 +6,7 @@ import type { BluetoothLEScanFilter } from '../types';
 
 interface DeviceScannerProps {
   onDeviceSelected?: (device: BeacioDevice) => void;
-  filters?: BluetoothLEScanFilter[];
+  filters?: Array<BluetoothLEScanFilter>;
   className?: string;
   showRssi?: boolean;
   sortByRssi?: boolean;
@@ -25,7 +25,7 @@ interface DeviceItemProps {
 function DeviceItem({ device, onSelect, isConnecting, isConnected }: DeviceItemProps) {
   return (
     <li className="device-item" data-beacio-device="" data-beacio-state={isConnected ? 'connected' : isConnecting ? 'connecting' : 'idle'}>
-      <button
+      <button type="button"
         onClick={() => onSelect(device)}
         disabled={isConnecting}
         className={`device-button ${isConnected ? 'connected' : ''} ${isConnecting ? 'connecting' : ''}`}
@@ -61,16 +61,41 @@ export function DeviceScanner(props: DeviceScannerProps) {
   const [pendingAutoConnect, setPendingAutoConnect] = useState(false);
   const { connectionState, connect } = useDevice(selectedDevice);
 
-  const handleStartScan = useCallback(async () => {
-    clear();
-    await start({ filters });
+  // AIDEV-NOTE: the scanDuration timer is owned here so that stopping, restarting or
+  // unmounting cancels it. Otherwise a stopped scan's timer would stop the next scan
+  // early, since useScan.stop() acts on whatever scan is current.
+  const scanTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const scanGeneration = useRef(0);
+  const clearScanTimer = useCallback(() => {
+    // Permission may still be pending, before there is a timer to cancel.
+    scanGeneration.current += 1;
+    if (scanTimerRef.current !== null) {
+      clearTimeout(scanTimerRef.current);
+      scanTimerRef.current = null;
+    }
+  }, []);
 
-    if (scanDuration) {
-      setTimeout(() => {
+  const handleStartScan = useCallback(async () => {
+    clearScanTimer();
+    const generation = scanGeneration.current;
+    clear();
+    await start(filters === undefined ? undefined : { filters });
+
+    if (scanDuration && generation === scanGeneration.current) {
+      scanTimerRef.current = setTimeout(() => {
+        scanTimerRef.current = null;
         stop();
       }, scanDuration);
     }
-  }, [start, stop, clear, filters, scanDuration]);
+  }, [start, stop, clear, filters, scanDuration, clearScanTimer]);
+
+  const handleStopScan = useCallback(() => {
+    clearScanTimer();
+    stop();
+  }, [clearScanTimer, stop]);
+
+  // Changing the provider core also replaces start and invalidates the timer.
+  useEffect(() => clearScanTimer, [clearScanTimer, start]);
 
   const handleDeviceSelect = useCallback((device: BeacioDevice) => {
     setSelectedDevice(device);
@@ -89,24 +114,20 @@ export function DeviceScanner(props: DeviceScannerProps) {
   }, [pendingAutoConnect, connectionState, connect]);
 
   const visibleDevices = devices.slice(0, maxDevices);
+  // AIDEV-NOTE: useScan.stop() leaves scanState 'stopped', not 'idle'. The Start/Stop
+  // button is the scanner's one visible scanning signal, so every state that is
+  // not 'scanning' must offer Start Scan again or the stopped scanner has no controls.
+  const isScanning = scanState === 'scanning';
 
   return (
     <div className={`device-scanner ${className || ''}`} data-beacio-scanner="" data-beacio-state={scanState}>
       <div className="scanner-header" data-beacio-scanner-header="">
         <h2>Bluetooth Device Scanner</h2>
-        <div className="scanner-status" data-beacio-scanner-status="">
-          {scanState === 'scanning' && (
-            <span className="status-indicator scanning">● Scanning</span>
-          )}
-          {scanState === 'idle' && devices.length > 0 && (
-            <span className="status-indicator idle">Found {devices.length} device(s)</span>
-          )}
-        </div>
       </div>
 
       <div className="scanner-controls" data-beacio-scanner-controls="">
-        {scanState === 'idle' && (
-          <button 
+        {!isScanning && (
+          <button type="button" 
             onClick={handleStartScan}
             className="scan-button start"
             aria-label="Start scanning for Bluetooth devices"
@@ -114,17 +135,17 @@ export function DeviceScanner(props: DeviceScannerProps) {
             Start Scan
           </button>
         )}
-        {scanState === 'scanning' && (
-          <button 
-            onClick={stop}
+        {isScanning && (
+          <button type="button" 
+            onClick={handleStopScan}
             className="scan-button stop"
             aria-label="Stop scanning"
           >
             Stop Scan
           </button>
         )}
-        {scanState === 'idle' && devices.length > 0 && (
-          <button 
+        {!isScanning && devices.length > 0 && (
+          <button type="button" 
             onClick={clear}
             className="scan-button clear"
             aria-label="Clear discovered devices"
@@ -136,7 +157,6 @@ export function DeviceScanner(props: DeviceScannerProps) {
 
       {error && (
         <div className="scanner-error" role="alert" data-beacio-scanner-error="">
-          <span className="error-icon">⚠</span>
           <span className="error-message">{error.message}</span>
         </div>
       )}
@@ -155,22 +175,22 @@ export function DeviceScanner(props: DeviceScannerProps) {
         </ul>
       )}
 
-      {scanState === 'scanning' && devices.length === 0 && (
-        <div className="scanner-empty" data-beacio-scanner-empty="">
-          <div className="scanning-animation" data-beacio-scanner-animation="">
-            <div className="pulse"></div>
-            <div className="pulse"></div>
-            <div className="pulse"></div>
+      {/* AIDEV-NOTE: the live region is always mounted so assistive tech announces
+          "Searching for devices..." when it appears; a region inserted together with
+          its text is not reliably announced. It is the scanner's only non-visual
+          scanning signal (the header status text was removed). */}
+      <div role="status">
+        {isScanning && devices.length === 0 && (
+          <div className="scanner-empty" data-beacio-scanner-empty="">
+            <div className="scanning-animation" data-beacio-scanner-animation="" aria-hidden="true">
+              <div className="pulse"></div>
+              <div className="pulse"></div>
+              <div className="pulse"></div>
+            </div>
+            <p>Searching for devices...</p>
           </div>
-          <p>Searching for devices...</p>
-        </div>
-      )}
-
-      {scanState === 'idle' && devices.length === 0 && !error && (
-        <div className="scanner-empty" data-beacio-scanner-empty="">
-          <p>No devices found. Click "Start Scan" to search for Bluetooth devices.</p>
-        </div>
-      )}
+        )}
+      </div>
     </div>
   );
 }

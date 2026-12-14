@@ -1,7 +1,7 @@
 {
   "extends": "../tsconfig.base.json",
   "compilerOptions": {
-    "lib": ["ES2020", "DOM", "DOM.Iterable"],
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
     "jsx": "react",
     "declarationMap": false,
     "outDir": "./dist",
@@ -18,8 +18,7 @@
       "@beacio/core": ["../core/src/index.ts"],
       "@beacio/core/detect": ["../core/src/detect/index.ts"]
     },
-    "typeRoots": ["./node_modules/@types", "../../node_modules/@types"],
-    "types": ["web-bluetooth", "jest", "node"]
+    "types": ["web-bluetooth", "node"]
   },
   "include": ["src/**/*"],
   "exclude": ["node_modules", "dist", "tests"]

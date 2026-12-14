@@ -1,4 +1,5 @@
 import { BeacioError } from './errors';
+import type { parseTimeoutMs, withOptionalTimeout } from './operation-timeout';
 import type {
   DeviceErrorContext,
   WriteAutoOptions,
@@ -37,6 +38,26 @@ export type ChunkSize = number & { readonly [chunkSizeBrand]: true };
 const DEFAULT_CHUNK_SIZE = 20;
 
 /**
+ * W3C Web Bluetooth §6.4 maximum attribute value length. The polyfill rejects
+ * any longer write value with `InvalidModificationError`, so a stride derived
+ * from platform-reported limits must never exceed it. write-windows.ts checks each chunk against it.
+ */
+export const MAX_ATTRIBUTE_VALUE_LENGTH = 512;
+
+/**
+ * Cap a validated caller stride (explicit `chunkSize`, or explicit `mtu - 3`) at
+ * {@link MAX_ATTRIBUTE_VALUE_LENGTH}. No conforming transport carries a longer
+ * write value (the polyfill and Chromium both reject it), so a larger stride can
+ * only make writes fail; capping keeps them working. Validation runs
+ * first, so a non-integer or non-positive caller value still throws
+ * `INVALID_PARAMETER`. The platform-derived strides in `deriveChunkSize` are
+ * capped with `Math.min` before validation instead.
+ */
+function capChunkSize(n: ChunkSize): ChunkSize {
+  return n > MAX_ATTRIBUTE_VALUE_LENGTH ? chunkSize(MAX_ATTRIBUTE_VALUE_LENGTH) : n;
+}
+
+/**
  * Strict smart-constructor for {@link ChunkSize}. Throws `INVALID_PARAMETER`
  * on a non-integer or non-positive value. Use when the caller supplied an
  * explicit size that must be rejected (not silently corrected) if invalid.
@@ -69,8 +90,8 @@ export function clampChunkSize(n: number | null | undefined, fallback: number = 
 export type WriteChunkerDeps = {
   getCharacteristic: (service: string, characteristic: string) => Promise<BluetoothRemoteGATTCharacteristic>;
   emitError: (error: Error, context: DeviceErrorContext) => void;
-  validateTimeoutMs: (timeoutMs: number | undefined) => number | undefined;
-  withOptionalTimeout: <T>(operation: Promise<T>, timeoutMs: number | undefined, message: string) => Promise<T>;
+  parseTimeoutMs: typeof parseTimeoutMs;
+  withOptionalTimeout: typeof withOptionalTimeout;
   isConnected: () => boolean;
   getTransport: () => Transport;
 };
@@ -90,7 +111,7 @@ export class WriteChunker {
   constructor(private readonly deps: WriteChunkerDeps) {}
 
   async write(service: string, characteristic: string, value: BufferSource, options?: WriteOptions): Promise<void> {
-    const timeoutMs = this.deps.validateTimeoutMs(options?.timeoutMs);
+    const timeoutMs = this.deps.parseTimeoutMs(options?.timeoutMs);
     const char = await this.deps.getCharacteristic(service, characteristic);
     const writeToken = Symbol(`write:${service}:${characteristic}`);
     this.inFlightWrites.set(writeToken, { service, characteristic, aborted: false });
@@ -110,7 +131,7 @@ export class WriteChunker {
         timeoutMs,
         'Write with response timed out',
       );
-    } catch (e) {
+    } catch (error) {
       const tracked = this.inFlightWrites.get(writeToken);
       if (tracked?.aborted) {
         throw new BeacioError(
@@ -119,7 +140,7 @@ export class WriteChunker {
           { retryAfterMs: 1000 },
         );
       }
-      throw BeacioError.from(e);
+      throw BeacioError.from(error);
     } finally {
       this.inFlightWrites.delete(writeToken);
     }
@@ -138,7 +159,7 @@ export class WriteChunker {
     }
 
     const step: ChunkSize = options?.chunkSize !== undefined
-      ? chunkSize(options.chunkSize)
+      ? capChunkSize(chunkSize(options.chunkSize))
       : this.deriveChunkSizeFromMtu(options?.mtu)
         ?? await this.deriveChunkSize(undefined, options?.mode);
     const maxRetries = options?.maxRetries ?? 0;
@@ -236,7 +257,7 @@ export class WriteChunker {
   }
 
   async getWriteLimits(): Promise<WriteLimits> {
-    if (!this.deps.isConnected()) throw new BeacioError('DEVICE_DISCONNECTED');
+    if (!this.deps.isConnected()) {throw new BeacioError('DEVICE_DISCONNECTED');}
 
     const transportInfo = this.deps.getTransport();
     const limits = await transportInfo?.getWriteLimits?.();
@@ -301,24 +322,30 @@ export class WriteChunker {
 
   private async deriveChunkSize(explicitChunkSize: number | undefined, mode: WriteOptions['mode']): Promise<ChunkSize> {
     if (explicitChunkSize !== undefined) {
-      return chunkSize(explicitChunkSize);
+      return capChunkSize(chunkSize(explicitChunkSize));
     }
 
     const limits = await this.getWriteLimits().catch(() => ({ withResponse: null, withoutResponse: null, mtu: null }));
     const preferred = mode === 'without-response' ? limits.withoutResponse : limits.withResponse;
-    if (typeof preferred === 'number' && preferred > 0) return chunkSize(preferred);
-    if (typeof limits.mtu === 'number' && limits.mtu > 3) return chunkSize(limits.mtu - 3);
+    // AIDEV-NOTE: CoreBluetooth's maximumWriteValueLength / MTU are not
+    // bounded by the W3C 512-byte attribute cap, so clamp the derived stride.
+    if (typeof preferred === 'number' && preferred > 0) {
+      return chunkSize(Math.min(preferred, MAX_ATTRIBUTE_VALUE_LENGTH));
+    }
+    if (typeof limits.mtu === 'number' && limits.mtu > 3) {
+      return chunkSize(Math.min(limits.mtu - 3, MAX_ATTRIBUTE_VALUE_LENGTH));
+    }
 
     // Conservative fallback for platforms that do not expose limits.
     return chunkSize(DEFAULT_CHUNK_SIZE);
   }
 
   private deriveChunkSizeFromMtu(mtu: number | undefined): ChunkSize | null {
-    if (mtu === undefined) return null;
+    if (mtu === undefined) {return null;}
     if (!Number.isInteger(mtu) || mtu <= 3) {
       throw new BeacioError('INVALID_PARAMETER', `Invalid mtu: ${mtu}. Must be an integer greater than 3.`);
     }
-    return chunkSize(mtu - 3);
+    return capChunkSize(chunkSize(mtu - 3));
   }
 
   private delay(ms: number): Promise<void> {
@@ -326,12 +353,12 @@ export class WriteChunker {
   }
 
   private toUint8Array(value: BufferSource): Uint8Array {
-    if (value instanceof ArrayBuffer) return new Uint8Array(value);
+    if (value instanceof ArrayBuffer) {return new Uint8Array(value);}
     return new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
   }
 
   private errorMessage(error: Error | string): string {
-    if (error instanceof Error) return error.message;
+    if (error instanceof Error) {return error.message;}
     return String(error);
   }
 }

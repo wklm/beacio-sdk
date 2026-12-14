@@ -1,32 +1,36 @@
-# @beacio/react — Agent Instructions
+# @beacio/react — optional Bluetooth hooks
 
-## What this package does
-React SDK for Web Bluetooth. Provides `BeacioProvider` (context), hooks for
-device discovery/connection/notifications, and pre-built UI components.
-Optionally integrates with `@beacio/core`, `@beacio/core/profiles`, and
-`@beacio/core/detect`.
+Safari has no built-in Web Bluetooth. The free **beacio Safari extension** provides `navigator.bluetooth` on iPhone and iPad. Existing Web Bluetooth apps can work with no code changes. The SDK is optional. Keep native support on other platforms and preserve the user's framework, visual design and BLE protocol.
 
-## Safari iOS Support
-Add `import '@beacio/core/auto'` to your app entry point for transparent Safari iOS support. This is separate from the React hooks below.
-
-## Provider setup
-Wrap your app in `BeacioProvider`. All hooks require this context.
+To use the hooks install `@beacio/react` and `@beacio/core`. Call `useConnection` inside a `BeacioProvider`. Start from the user's gesture. A false availability result must not prevent the first request. Avoid opening a chooser automatically on page load or inside an effect.
 
 ```tsx
-import { BeacioProvider } from '@beacio/react';
+import { BeacioProvider, useConnection } from '@beacio/react';
 
-function App() {
+function Band() {
+  const { connect, disconnect, device, status, isConnected, error } = useConnection({
+    filters: [{ services: ['heart_rate'] }],
+  });
+  const pending = status === 'requesting' || status === 'connecting';
   return (
-    <BeacioProvider config={{ apiKey: 'wbl_xxxxx' }}>
-      <MyBLEApp />
-    </BeacioProvider>
+    <section>
+      {!isConnected && <button type="button" disabled={pending}
+        onClick={() => void connect()}>Connect band</button>}
+      {device && <button type="button" onClick={disconnect}>Disconnect</button>}
+      <p role="status">{error?.suggestion ?? (isConnected ? 'Connected' : status)}</p>
+      <a href="https://beacio.com/setup" rel="noreferrer">Safari setup</a>
+    </section>
   );
+}
+
+export default function App() {
+  return <BeacioProvider><Band /></BeacioProvider>;
 }
 ```
 
-Config options: `autoConnect`, `cacheTimeout`, `retryAttempts`, `apiKey`,
-`operatorName`, `appStoreUrl`. The `apiKey` enables automatic iOS Safari
-install prompts via `@beacio/core/detect`.
+The device is a `BeacioDevice` wrapper. Use `device.read` for a readable characteristic such as Battery Level and `device.subscribeAsync` for notifications such as Heart Rate Measurement. On cleanup remove listeners, stop receiving values and disconnect. After reconnect, check grants and restore the correct listener once. Choose standard or custom UUIDs to match the real device.
+
+Use a guided install banner only on a public route with a shareable URL. On activation the banner can save or copy the complete URL and pass it to the setup page. For a private path, query or fragment show a plain [setup link](https://beacio.com/setup) with `rel="noreferrer"` and ask the user to return manually.
 
 ## Hook reference
 
@@ -34,114 +38,20 @@ install prompts via `@beacio/core/detect`.
 |---|---|---|
 | `useBluetooth()` | Main entry — availability, device requests | `isAvailable`, `isSupported`, `requestDevice`, `getDevices`, `error` |
 | `useDevice(device)` | Manage a specific device | `isConnected`, `isConnecting`, `connect`, `disconnect`, `services`, `error` |
-| `useScan()` | BLE scanning | `startScan`, `stopScan`, `isScanning`, `devices` |
+| `useScan()` | BLE scanning | `start`, `stop`, `scanState`, `devices` |
 | `useProfile(ProfileClass, device)` | Bind a `@beacio/core/profiles` profile to a device | `profile`, `connect`, `error` |
-| `useNotifications()` | Characteristic notifications | subscribe/unsubscribe helpers |
-| `useCharacteristic()` | Read/write a single characteristic | `read`, `write`, `value`, `error` |
-| `useConnection()` | Connection state management | connection lifecycle helpers |
+| `useNotifications(device, service, characteristic)` | Characteristic notifications | `subscribe`, `unsubscribe`, `value`, `history`, `error` |
+| `useCharacteristic(device, service, characteristic)` | Read/write a single characteristic | `read`, `write`, `value`, `error` |
+| `useConnection(options)` | Single-device selection and connection | `device`, `connect`, `disconnect`, `status`, `isConnected`, `error` |
+| `useBackgroundSync()` | Background connection, local alerts and beacon scans | `list`, `requestPermission`, `requestBackgroundConnection`, `registerCharacteristicNotifications`, `registerBeaconScanning` |
 
-## Core pattern
-```tsx
-import { BeacioProvider, useBluetooth, useDevice, useProfile } from '@beacio/react';
-import { HeartRateProfile } from '@beacio/core/profiles';
-
-function HeartRateMonitor() {
-  const { requestDevice } = useBluetooth();
-  const [rawDevice, setRawDevice] = useState(null);
-  const { isConnected, connect } = useDevice(rawDevice);
-  const { profile } = useProfile(HeartRateProfile, rawDevice);
-
-  const handleScan = async () => {
-    const device = await requestDevice({
-      filters: [{ services: ['heart_rate'] }]
-    });
-    if (device) setRawDevice(device);
-  };
-
-  return (
-    <div>
-      <button onClick={handleScan}>Find HR Monitor</button>
-      {rawDevice && !isConnected && <button onClick={connect}>Connect</button>}
-    </div>
-  );
-}
-```
+Check `error` after a failed request. Before adding persistent work, review active registrations. Retain the handle ID and purpose locally and offer Stop with the owned handle's `unregister()`. The history time recorded by `useNotifications` is callback time. For delayed data see [the live example](https://beacio.com/examples-md/heart-rate.md).
 
 ## Pre-built components
 - `<DeviceScanner />` — device discovery UI
 - `<ServiceExplorer />` — browse GATT services/characteristics
 - `<InstallationWizard />` — iOS extension install guide
 
-## Common Mistakes
+## Device behavior
 
-### User Gesture Required — useEffect Trap (Safari iOS)
-`requestDevice()` MUST be called from a user gesture (click/tap handler). Safari iOS blocks Bluetooth requests without a user gesture. The #1 mistake in React is calling `requestDevice` inside `useEffect` — this silently fails.
-
-```tsx
-// CORRECT — triggered by user click
-function Scanner() {
-  const { requestDevice } = useBluetooth();
-  return (
-    <button onClick={async () => {
-      const device = await requestDevice({ filters: [{ services: ['heart_rate'] }] });
-    }}>Connect</button>
-  );
-}
-
-// WRONG — silently fails on Safari iOS (no user gesture)
-function Scanner() {
-  const { requestDevice } = useBluetooth();
-  useEffect(() => {
-    requestDevice({ filters: [{ services: ['heart_rate'] }] }); // SecurityError
-  }, []);
-  return <div>Scanning...</div>;
-}
-```
-
-### Use Hooks, Not Raw Web APIs
-```tsx
-// CORRECT — use React hooks
-function HeartRate() {
-  const { requestDevice } = useBluetooth()
-  const [rawDevice, setRawDevice] = useState(null)
-  const { profile } = useProfile(HeartRateProfile, rawDevice)
-  return <div>{profile?.data?.heartRate} BPM</div>
-}
-
-// WRONG — raw addEventListener in React
-useEffect(() => {
-  navigator.bluetooth.addEventListener('characteristicvaluechanged', ...)
-  // memory leak, no cleanup, wrong API
-}, [])
-```
-
-### Provider Must Wrap Hooks
-```tsx
-// CORRECT — Provider at app root
-function App() {
-  return (
-    <BeacioProvider>
-      <MyBLEComponent />
-    </BeacioProvider>
-  )
-}
-
-// WRONG — hook without Provider
-function App() {
-  const { isAvailable } = useBluetooth() // throws: no BeacioProvider
-  return <div>{isAvailable ? 'Yes' : 'No'}</div>
-}
-```
-
-## DO
-- Wrap your app in `<BeacioProvider>` before using any hooks
-- Use `useProfile` for standard device types (heart rate, battery) instead of manual GATT calls
-- Clean up subscriptions — hooks handle this automatically on unmount
-- Use `useBluetooth().isAvailable` to conditionally render BLE UI
-- Pass `apiKey` in config to enable iOS Safari extension install prompts
-
-## DO NOT
-- Do not call `useBeacio()` or any hook outside of `<BeacioProvider>` — throws an error
-- Do not use raw `addEventListener` for BLE events — use the provided hooks
-- Do not forget the Provider — all hooks throw if context is missing
-- Do not mix `useDevice` manual connection with `useProfile` connection — pick one approach
+Leave a working native React app intact. [SDK-free React example](https://beacio.com/docs-md/quickstart-react.md). Check `window.beacioIOS` if the app benefits from [background connections, alerts, timed programs or peripheral mode](https://beacio.com/docs-md/premium.md). Confirm actuator writes per session and device and critical writes individually. Keep device data local.

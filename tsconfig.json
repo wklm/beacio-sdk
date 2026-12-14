@@ -2,7 +2,10 @@
   "compilerOptions": {
     "target": "ES2020",
     "module": "ESNext",
-    "lib": ["ES2020", "DOM"],
+    "lib": [
+      "ES2022",
+      "DOM"
+    ],
     "strict": true,
     "esModuleInterop": true,
     "skipLibCheck": true,
@@ -10,7 +13,12 @@
     "moduleResolution": "bundler",
     "resolveJsonModule": true,
     "sourceMap": true,
-    "types": ["chrome", "web-bluetooth", "node"],
+    "types": [
+      "chrome",
+      "web-bluetooth",
+      "node",
+      "vitest/globals"
+    ],
     "noImplicitAny": true,
     "strictNullChecks": true,
     "strictFunctionTypes": true,
@@ -22,11 +30,26 @@
     "noUnusedParameters": true,
     "noImplicitReturns": true,
     "noFallthroughCasesInSwitch": true,
+    "allowUnreachableCode": false,
     "paths": {
-      "@beacio/gatt-registry": ["./packages/core/src/gatt-registry.generated.ts"],
-      "@beacio/error-conditions": ["./packages/core/src/error-conditions.ts"]
+      "@beacio/gatt-registry": [
+        "./packages/core/src/gatt-registry.generated.ts"
+      ],
+      "@beacio/error-conditions": [
+        "./packages/core/src/error-conditions.ts"
+      ],
+      "@beacio/permission-status": [
+        "./packages/core/src/permission-status.ts"
+      ],
+      "@beacio/permissions-query": [
+        "./packages/core/src/permissions-query.ts"
+      ]
     }
   },
-  "include": ["src/**/*"],
-  "exclude": ["node_modules", "dist"]
+  "contentMappers": [],
+  "include": [],
+  "exclude": [
+    "node_modules",
+    "dist"
+  ]
 }

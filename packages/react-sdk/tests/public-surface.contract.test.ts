@@ -1,9 +1,10 @@
+import { parseSource } from '../../core/tests/__testsupport__/typescript.mjs';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import * as ts from 'typescript';
+import { isExportDeclaration, isNamedExports } from 'typescript/ast';
 import * as ReactSdk from '../src/index';
 
-// AIDEV-NOTE: Public-surface contract guard (slim-in-place).
+// AIDEV-NOTE: Public-surface contract guard (REQ-OPT-P3.2, slim-in-place).
 // @beacio/react is a pinned future-client asset: the slim pass prunes dead
 // internal code + unused devDependencies but MUST NOT change the PUBLIC export
 // surface. onboarding-manifest.json names `BeacioProvider` in
@@ -15,11 +16,11 @@ import * as ReactSdk from '../src/index';
 //     erased and never appear here).
 //   * TYPE-only exports are erased at runtime, so they are parsed from the
 //     barrel (src/index.ts) via the TypeScript compiler API — the same `ts`
-//     dependency the docs-migration guard uses. `X as Y` aliases are
+//     dependency the REQ-SDK-24 docs-migration guard uses. `X as Y` aliases are
 //     resolved to the exported (consumer-visible) name `Y`.
 // The contract is BEFORE == AFTER: this test is GREEN on the current tree by
 // design and must stay GREEN through the slim; a removed/renamed public export
-// reds it (see the non-vacuity proof in the fix-note).
+// reds it (see the non-vacuity proof in the REQ-OPT-P3.2 fix-note).
 
 // --- FROZEN CONTRACT: the public surface of @beacio/react (src/index.ts) ------
 
@@ -88,18 +89,13 @@ const INDEX_PATH = join(__dirname, '..', 'src', 'index.ts');
 // Parse the barrel's export declarations, splitting VALUE vs TYPE-only exports.
 // Handles `X as Y` (records the exported name Y) and per-specifier `type`.
 function barrelExports(): { value: Set<string>; type: Set<string> } {
-  const source = ts.createSourceFile(
-    INDEX_PATH,
-    readFileSync(INDEX_PATH, 'utf8'),
-    ts.ScriptTarget.Latest,
-    /* setParentNodes */ true,
-  );
+  const source = parseSource(INDEX_PATH, readFileSync(INDEX_PATH, 'utf8'));
   const value = new Set<string>();
   const type = new Set<string>();
   source.forEachChild((node) => {
-    if (!ts.isExportDeclaration(node)) return;
+    if (!isExportDeclaration(node)) {return;}
     const clause = node.exportClause;
-    if (!clause || !ts.isNamedExports(clause)) return; // skips `export * from …`
+    if (!clause || !isNamedExports(clause)) {return;} // skips `export * from …`
     for (const spec of clause.elements) {
       const exportedName = spec.name.text; // the post-`as` (consumer) name
       (node.isTypeOnly || spec.isTypeOnly ? type : value).add(exportedName);
@@ -108,15 +104,9 @@ function barrelExports(): { value: Set<string>; type: Set<string> } {
   return { value, type };
 }
 
-const sorted = (xs: Iterable<string>): string[] => [...xs].sort();
+const sorted = (xs: Iterable<string>): Array<string> => [...xs].sort();
 
-describe('@beacio/react public-surface contract (slim-in-place)', () => {
-  it('keeps BeacioProvider + useBeacio as named exports (onboarding-manifest lowerLevelPrimitives)', () => {
-    const keys = new Set(Object.keys(ReactSdk));
-    expect(keys.has('BeacioProvider')).toBe(true);
-    expect(keys.has('useBeacio')).toBe(true);
-  });
-
+describe('@beacio/react public-surface contract (REQ-OPT-P3.2 slim-in-place)', () => {
   it('runtime VALUE export set is byte-identical to the frozen contract', () => {
     expect(sorted(Object.keys(ReactSdk))).toEqual(sorted(FROZEN_VALUE_EXPORTS));
   });

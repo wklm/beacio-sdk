@@ -15,7 +15,7 @@
  * runtime closure is these two files and nothing else.
  * `dist/browser-auto.global.js` — the zero-config drop-in — bundles the detect
  * presenter but deliberately NOT the full BLE wrapper graph, and
- * `tests/bundle-size-budget.test.ts` caps it at 19,456 B gzip. Reaching the
+ * `tests/bundle-size-budget.test.ts` caps its gzip size. Reaching the
  * classifier through `../errors.ts` instead would drag in `BeacioError`, the
  * `SUGGESTIONS` copy table and `withRetry` (+1,385 B gzip measured at the
  * split; re-measured per release). Those three stay in `../errors.ts` and
@@ -23,120 +23,18 @@
  */
 import {
   ACTIVATION_ENABLE_TIMED_OUT,
+  ACTIVATION_RELOAD_REQUIRED,
   CDN_DORMANT,
   CDN_RESTORE_PENDING,
   GRANT_WALL,
   UNSUPPORTED_PLATFORM_INSTALL,
   carriedConditionCode,
 } from './error-conditions';
+import type { BeacioErrorCode } from './error-codes';
+// Moved verbatim to error-codes.ts (pure-move split under the 20 KB staged-file cap); re-exported here.
+export type { BeacioErrorCode } from './error-codes';
+export { IOS_GRANT_WORDING_CANONICAL, RETRIABLE_CODES, RETRY_AFTER_MS } from './error-codes';
 
-/**
- * Machine-readable error codes for all Beacio operations.
- * Use in catch blocks to handle specific failure modes.
- *
- * @example
- * ```typescript
- * try {
- *   await device.read('heart_rate', 'heart_rate_measurement')
- * } catch (e) {
- *   if (e instanceof BeacioError) {
- *     switch (e.code) {
- *       case 'DEVICE_DISCONNECTED': await device.connect(); break;
- *       case 'CHARACTERISTIC_NOT_READABLE': device.subscribe(...); break;
- *       default: console.error(e.suggestion);
- *     }
- *   }
- * }
- * ```
- */
-export type BeacioErrorCode =
-  /** Invalid argument passed to an SDK method (e.g. negative timeout, malformed UUID). Not retriable. */
-  | 'INVALID_PARAMETER'
-  /** Browser or platform does not support Web Bluetooth at all. Not retriable. */
-  | 'BLUETOOTH_UNAVAILABLE'
-  /** The Beacio Safari extension is not installed. Show an install banner via `@beacio/core/detect`. Not retriable. */
-  | 'EXTENSION_NOT_INSTALLED'
-  /**
-   * The Beacio Safari extension is installed but has not been enabled for THIS
-   * origin (Safari's per-site extension grant), so `navigator.bluetooth` is inert
-   * here. Distinct from {@link EXTENSION_NOT_INSTALLED} (nothing installed at all)
-   * and from `DEVICE_NOT_FOUND` (the radio ran and found nothing) — the recovery is
-   * "aA → Manage Extensions → {@link IOS_GRANT_WORDING_CANONICAL}", not "move the device closer".
-   * Not retriable.
-   */
-  | 'EXTENSION_NOT_ENABLED'
-  /** User denied Bluetooth permission, or the call was not triggered by a user gesture. Not retriable. */
-  | 'PERMISSION_DENIED'
-  /** No BLE device matched the given scan filters, or the device picker returned empty. Not retriable. */
-  | 'DEVICE_NOT_FOUND'
-  /** GATT operation attempted on a disconnected device. Retriable -- call `connect()` first. */
-  | 'DEVICE_DISCONNECTED'
-  /** Device did not respond within the connection timeout window. Retriable -- check range and advertising state. */
-  | 'CONNECTION_TIMEOUT'
-  /** The requested GATT service UUID was not found on the connected device. Not retriable. */
-  | 'SERVICE_NOT_FOUND'
-  /** The requested characteristic UUID was not found in the specified service. Not retriable. */
-  | 'CHARACTERISTIC_NOT_FOUND'
-  /** The characteristic does not support the read property. Use `subscribe()` for notify-only characteristics. Not retriable. */
-  | 'CHARACTERISTIC_NOT_READABLE'
-  /** The characteristic does not support write or writeWithoutResponse. Not retriable. */
-  | 'CHARACTERISTIC_NOT_WRITABLE'
-  /** The characteristic does not support notify or indicate. Use `read()` for polling. Not retriable. */
-  | 'CHARACTERISTIC_NOT_NOTIFIABLE'
-  /** Generic GATT failure (device busy, stack error, disconnected mid-operation). Retriable. */
-  | 'GATT_OPERATION_FAILED'
-  /** A BLE scan is already running. Stop the current scan before starting a new one. Retriable. */
-  | 'SCAN_ALREADY_IN_PROGRESS'
-  /** `Beacio.maxConnections` limit reached. Disconnect another device before connecting. Not retriable. */
-  | 'CONNECTION_LIMIT_REACHED'
-  /** User dismissed the device picker without selecting a device. Not retriable. */
-  | 'USER_CANCELLED'
-  /** A read/write/connect operation did not complete within the specified timeout. Retriable. */
-  | 'TIMEOUT'
-  /** A chunked write was only partially completed. Retry with smaller chunks or reconnect. Retriable. */
-  | 'WRITE_INCOMPLETE';
-
-/**
- * The ONE canonical label of Safari's per-extension grant control — the
- * aA → Manage Extensions → beacio gesture target. Defined exactly once here,
- * in the shared leaf both the SDK entry and the detect subpath already bundle
- * (so composing it adds no bundle weight to either), and composed into every
- * user-facing surface: `errors.ts` SUGGESTIONS and `detect/i18n.ts`
- * EN_STRINGS. Truths it pins:
- *  - U9-DOCS-COHERENCE — this is the ~30-site canonical spelling;
- *  - R-43's GRANT_WORDING_CANONICAL anchor — canonical REQUIRED on live
- *    surfaces; the dropped-"on" legacy spelling is tolerated only on archived
- *    leaving artifacts;
- *  - the OUTCOME F-B device split (iOS 26.6) — the Settings-app row is a
- *    DIFFERENT control ("Other Websites") and must never be canonicalized
- *    into this label.
- */
-export const IOS_GRANT_WORDING_CANONICAL = 'Allow on Every Website';
-
-/**
- * Codes that are safe to retry. `BeacioError.isRetriable` is computed from this
- * set, `withRetry` obeys it, and the branded card shows a retry affordance for
- * exactly these — one set, so the SDK and the UI can never disagree.
- */
-export const RETRIABLE_CODES: ReadonlySet<BeacioErrorCode> = new Set<BeacioErrorCode>([
-  'DEVICE_DISCONNECTED',
-  'CONNECTION_TIMEOUT',
-  'GATT_OPERATION_FAILED',
-  'TIMEOUT',
-  'SCAN_ALREADY_IN_PROGRESS',
-  'WRITE_INCOMPLETE',
-]);
-
-/**
- * Per-code backoff hint applied to a CLASSIFIED native failure
- * (`BeacioError.from`). Reproduces the `{ retryAfterMs: 1000 }` that used to be
- * repeated at each of the four disconnect/timeout classification sites. A code
- * absent here yields `undefined`, i.e. "no hint — use the caller's backoff".
- */
-export const RETRY_AFTER_MS: Readonly<Partial<Record<BeacioErrorCode, number>>> = {
-  DEVICE_DISCONNECTED: 1000,
-  TIMEOUT: 1000,
-};
 
 /** Known competitor/product names that must never surface to a Beacio user. */
 const COMPETITOR_TOKENS = /\b(bluefy|web ble browser|webble browser)\b/gi;
@@ -158,6 +56,8 @@ export type NativeMessageValue =
 export interface Classification {
   readonly code: BeacioErrorCode;
   readonly nativeMessage: NativeMessageValue;
+  /** A recovery that differs from the ordinary copy for this stable code. */
+  readonly recovery?: 'reload-page';
 }
 
 const detail = (code: BeacioErrorCode): Classification => ({ code, nativeMessage: 'adds-detail' });
@@ -205,7 +105,7 @@ const sentenceFragment = (message: string): string => sanitizeNativeMessage(mess
  * would have stolen. This table used to exist twice (core + presenter), pinned to
  * itself by a regex-scraping test; there is now one table, so that test is gone.
  */
-const NOT_FOUND_FRAGMENTS: readonly { readonly fragment: string; readonly classification: Classification }[] = [
+const NOT_FOUND_FRAGMENTS: ReadonlyArray<{ readonly fragment: string; readonly classification: Classification }> = [
   // Chromium's CHOOSER_CANCELLED sentence, which the beacio polyfill emits
   // verbatim (`src/extension/page-bootstrap.ts`, `src/beacio/api/bluetooth.ts`).
   // No other NotFoundError message in Chromium's table contains it. Both
@@ -243,6 +143,7 @@ const NOT_FOUND_FRAGMENTS: readonly { readonly fragment: string; readonly classi
   // the sanitized line) silently re-classifies it to DEVICE_NOT_FOUND (the V7
   // regression this row prevents).
   { fragment: sentenceFragment(ACTIVATION_ENABLE_TIMED_OUT.message), classification: detail('EXTENSION_NOT_ENABLED') },
+  { fragment: sentenceFragment(ACTIVATION_RELOAD_REQUIRED.message), classification: { ...detail('EXTENSION_NOT_ENABLED'), recovery: 'reload-page' } },
   // Unsupported-platform stub: "Web Bluetooth is not supported on this platform.
   // On iOS Safari, install the Beacio extension. See: https://beacio.com" —
   // @beacio/core's own stub (packages/core/src/auto.ts), which pops the install
@@ -268,7 +169,7 @@ const NOT_FOUND_FRAGMENTS: readonly { readonly fragment: string; readonly classi
 function notFoundReason(rawMessage: string): Classification | null {
   const lower = rawMessage.toLowerCase();
   for (const { fragment, classification } of NOT_FOUND_FRAGMENTS) {
-    if (lower.includes(fragment)) return classification;
+    if (lower.includes(fragment)) {return classification;}
   }
   return null;
 }
@@ -284,7 +185,7 @@ function notFoundReason(rawMessage: string): Classification | null {
  * when the carrier had no DOM name (a plain Error re-thrown across a bridge) —
  * the message rules below still apply to it — and `fallback` is the caller's own
  * fallback code for the SDK, `'GATT_OPERATION_FAILED'` for the presenter. The
- * carried-code authority (GH #354) lives in {@link classifyThrown}: it needs the
+ * carried-code authority lives in {@link classifyThrown}: it needs the
  * THROWN value, not an extracted field, so this signature stays a flat,
  * unswappable (domName, rawMessage, fallback).
  *
@@ -322,7 +223,7 @@ export function classifyError(domName: string, rawMessage: string, fallback: Bea
     case 'TimeoutError':
       return detail('TIMEOUT');
     case 'InvalidStateError':
-      if (lower.includes('disconnect')) return detail('DEVICE_DISCONNECTED');
+      if (lower.includes('disconnect')) {return detail('DEVICE_DISCONNECTED');}
       break;
     default:
       break;
@@ -333,20 +234,20 @@ export function classifyError(domName: string, rawMessage: string, fallback: Bea
   // no special row" — it must NOT short-circuit into DEVICE_NOT_FOUND, or the rules
   // below never run.
   const special = notFoundReason(rawMessage);
-  if (special !== null) return special;
+  if (special !== null) {return special;}
 
-  if (lower.includes('no devices found') || rawMessage.includes('No Devices')) return restatement('DEVICE_NOT_FOUND');
-  if (rawMessage.includes('No Services matching') || lower.includes('service not found')) return detail('SERVICE_NOT_FOUND');
+  if (lower.includes('no devices found') || rawMessage.includes('No Devices')) {return restatement('DEVICE_NOT_FOUND');}
+  if (rawMessage.includes('No Services matching') || lower.includes('service not found')) {return detail('SERVICE_NOT_FOUND');}
   if (rawMessage.includes('No Characteristics matching') || lower.includes('characteristic not found')) {
     return detail('CHARACTERISTIC_NOT_FOUND');
   }
-  if (rawMessage.includes('GATT Server is disconnected') || lower.includes('disconnected')) return detail('DEVICE_DISCONNECTED');
-  if (lower.includes('not supported') && lower.includes('read')) return detail('CHARACTERISTIC_NOT_READABLE');
-  if (lower.includes('not supported') && lower.includes('write')) return detail('CHARACTERISTIC_NOT_WRITABLE');
-  if (lower.includes('not supported') && lower.includes('notif')) return detail('CHARACTERISTIC_NOT_NOTIFIABLE');
-  if (lower.includes('permission')) return detail('PERMISSION_DENIED');
+  if (rawMessage.includes('GATT Server is disconnected') || lower.includes('disconnected')) {return detail('DEVICE_DISCONNECTED');}
+  if (lower.includes('not supported') && lower.includes('read')) {return detail('CHARACTERISTIC_NOT_READABLE');}
+  if (lower.includes('not supported') && lower.includes('write')) {return detail('CHARACTERISTIC_NOT_WRITABLE');}
+  if (lower.includes('not supported') && lower.includes('notif')) {return detail('CHARACTERISTIC_NOT_NOTIFIABLE');}
+  if (lower.includes('permission')) {return detail('PERMISSION_DENIED');}
   // D9: LAST, immediately before the fallback — see the adjudication note above.
-  if (lower.includes('timeout')) return detail('TIMEOUT');
+  if (lower.includes('timeout')) {return detail('TIMEOUT');}
 
   return detail(fallback);
 }
@@ -363,7 +264,7 @@ export function classifyError(domName: string, rawMessage: string, fallback: Bea
  * `fallback` is REQUIRED (no optional arguments): the SDK passes the caller's
  * own fallback code, the presenter passes `'GATT_OPERATION_FAILED'`.
  *
- * GH #354: the validated out-of-band discriminator a minted DOMException carries
+ * The validated out-of-band discriminator a minted DOMException carries
  * under `Symbol.for('beacio.conditionCode')` is authoritative OVER the
  * (byte-shared) message heuristics — chooser-cancelled and activation-dismissed
  * share one byte-frozen cancel sentence (both USER_CANCELLED), while
@@ -387,10 +288,12 @@ export function classifyThrown(error: unknown, fallback: BeacioErrorCode): Class
   const rawMessage = error instanceof Error ? error.message : String(error);
   const carried = carriedConditionCode(error);
   if (carried) {
-    if (carried === 'USER_CANCELLED') return restatement('USER_CANCELLED');
-    if (carried === 'EXTENSION_NOT_ENABLED' && notFoundReason(rawMessage)?.code === 'USER_CANCELLED') {
+    if (carried === 'USER_CANCELLED') {return restatement('USER_CANCELLED');}
+    const reason = notFoundReason(rawMessage);
+    if (carried === 'EXTENSION_NOT_ENABLED' && reason?.code === 'USER_CANCELLED') {
       return restatement('EXTENSION_NOT_ENABLED');
     }
+    if (carried === reason?.code && reason.recovery) {return reason;}
     return detail(carried);
   }
   // '' means "this carrier had no DOM name" (a plain Error re-thrown across a
@@ -403,7 +306,7 @@ export function classifyThrown(error: unknown, fallback: BeacioErrorCode): Class
 }
 
 /**
- * Reduce a raw native error message to a single, complete-sentence
+ * REQ-SDK-05 AC6: reduce a raw native error message to a single, complete-sentence
  * line that is safe to show via a bare `alert(error.toString())` — no stack frames,
  * no native `webkit://`/`http(s)://` URLs, and no competitor names. A clean,
  * single-line native message (e.g. "Invalid UUID: 'bogus'") is preserved verbatim
@@ -417,13 +320,13 @@ export function sanitizeNativeMessage(raw: string): string {
   // append "    at …" stack frames) onward is dropped.
   let line = raw.split('\n', 1)[0] ?? '';
   // Strip native/internal URLs (webkit://…, http(s)://…) wherever they appear.
-  line = line.replace(/\b(?:webkit|https?|chrome|moz-extension|safari-web-extension):\/\/\S+/gi, '');
+  line = line.replaceAll(/\b(?:webkit|https?|chrome|moz-extension|safari-web-extension):\/\/\S+/gi, '');
   // Strip any residual single-line "at file.js:line:col" stack fragment.
-  line = line.replace(/\bat\s+\S+:\d+:\d+\)?/gi, '');
+  line = line.replaceAll(/\bat\s+\S+:\d+:\d+\)?/gi, '');
   // Redact competitor names rather than leak them.
-  line = line.replace(COMPETITOR_TOKENS, '');
+  line = line.replaceAll(COMPETITOR_TOKENS, '');
   // Collapse whitespace left by the redactions and tidy dangling punctuation.
-  line = line.replace(/\s{2,}/g, ' ').replace(/\s+([.,;:])/g, '$1').trim();
-  line = line.replace(/[\s.,;:]+$/g, '').trim();
+  line = line.replaceAll(/\s{2,}/g, ' ').replaceAll(/\s+([.,;:])/g, '$1').trim();
+  line = line.replaceAll(/[\s.,;:]+$/g, '').trim();
   return line;
 }

@@ -12,7 +12,7 @@ const NUS_TX = '6e400003-b5a3-f393-e0a9-e50e24dcca9e';
  * service). Use with `optionalServices` / `Beacio.registerServices`, or via
  * {@link deriveOptionalServices} given {@link NordicUARTProfile}.
  */
-export const NUS_SERVICES: readonly string[] = [NUS_SERVICE];
+export const NUS_SERVICES: ReadonlyArray<string> = [NUS_SERVICE];
 
 /**
  * Nordic UART Service (NUS) profile — a bidirectional serial-over-BLE pipe.

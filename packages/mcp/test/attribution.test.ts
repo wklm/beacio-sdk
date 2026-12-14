@@ -1,14 +1,22 @@
 import { describe, expect, it } from 'vitest';
+import { existsSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { ATTRIBUTION_REGEX, generateAttributionToken } from '../src/attribution.js';
-import { ATTRIBUTION_TOKEN_REGEX } from '../../../cloudflare/shared/attribution.ts';
+
 // PR-REVIEW.md §3 M3: import the REAL deployed Worker validator instead of a
-// hardcoded local copy. The previous `const WORKER_REGEX = /^beacio_.../` was a
-// false green — it was the author's *assumption* of what the Worker validates,
-// not the Worker's actual regex (which used to be `webble_`-only and dropped
-// every `beacio_` token). Asserting against the genuine shared validator means
-// any future producer/validator drift fails this test instead of silently
-// losing 100% of MCP attribution in production.
-const WORKER_REGEX = ATTRIBUTION_TOKEN_REGEX;
+// hardcoded local copy when available (source repo). In the public-sdk mirror
+// tree (where cloudflare/ is not mirrored), fall back to the Worker regex's
+// beacio_ token shape (the one documented in src/attribution.ts).
+const REPO_ROOT = resolve(import.meta.filename, '../../../..');
+const WORKER_ATTRIBUTION_PATH = resolve(REPO_ROOT, 'cloudflare/shared/attribution.ts');
+
+const WORKER_REGEX: RegExp = await (async () => {
+  if (existsSync(WORKER_ATTRIBUTION_PATH)) {
+    const mod = await import(WORKER_ATTRIBUTION_PATH);
+    return mod.ATTRIBUTION_TOKEN_REGEX;
+  }
+  return /^beacio_\d{6}_(mcp|cdn|direct|github|npm|hn)_[a-z0-9]{1,40}$/;
+})();
 
 describe('generateAttributionToken', () => {
   it('matches the MCP regex and the Worker regex', () => {

@@ -1,179 +1,89 @@
-/**
- * `npx beacio check` command
- * Verifies that Beacio is correctly integrated in the project
- */
+import { UsageError } from '../../errors.js';
+import { checkIntent } from '../../tools/verify-integration.js';
+import { INTENTS } from '../../tools/install-plan.js';
+import type { Intent } from '../../tools/install-plan.js';
+import { analyzePage, analyzeSource, finding } from '../../tools/source-analysis.js';
+import type { Finding, Operation } from '../../tools/source-analysis.js';
+import { entryLinks } from '../utils/entry-links.js';
+import { projectSources } from '../utils/project.js';
 
-import * as fs from 'fs';
-import * as path from 'path';
-import { detectFramework } from '../utils/framework-detect.js';
-import {
-  bootstrapBeforeGate,
-  hasThirdPartyBrowserMessage,
-  iosBranchHasOptionalServices,
-  resolveRequestDeviceScripts,
-} from './migrate.js';
-
-async function grepProject(projectPath: string, pattern: RegExp): Promise<boolean> {
-  const extensions = ['.ts', '.tsx', '.js', '.jsx', '.vue', '.svelte', '.html'];
-  const dirs = ['src', 'app', 'pages', 'components', 'lib', '.'];
-
-  for (const dir of dirs) {
-    const dirPath = path.join(projectPath, dir);
-    if (!fs.existsSync(dirPath)) continue;
-
-    const files = walkDir(dirPath, extensions);
-    for (const file of files) {
-      const content = fs.readFileSync(file, 'utf-8');
-      if (pattern.test(content)) return true;
+export function checkProject(root: string) {
+  const { sources, incomplete } = projectSources(root);
+  const linked = entryLinks(sources);
+  const page = analyzePage(sources.filter(file => linked.has(file.path)));
+  const findings: Array<Finding & { path?: string; unlinkedOperations?: Array<Operation> }> = [];
+  const operations = new Set<Operation>();
+  const unlinked = new Map<string, Array<Operation>>();
+  let observed = false;
+  const omitted = { count: 0, errors: 0 };
+  for (const { path, text } of sources) {
+    const report = page.get(path) ?? analyzeSource(text, path);
+    observed ||= report.operations.length > 0;
+    if (report.omitted && (!linked.size || linked.has(path))) {
+      omitted.count += report.omitted.count;
+      omitted.errors += report.omitted.errors;
     }
+    if (!linked.has(path)) {
+      if (!linked.size && report.findings.length) {
+        // Keep actionable diagnostics when the framework chooses its own entry.
+        for (const issue of report.findings) {
+          findings.push({ ...issue, path, unlinkedOperations: report.operations });
+        }
+      } else if (report.operations.length) {unlinked.set(path, report.operations);}
+      continue;
+    }
+    for (const op of report.operations) {operations.add(op);}
+    for (const issue of report.findings) {findings.push({ ...issue, path });}
   }
-  return false;
+  for (const [path, candidates] of unlinked) {
+    const unlinkedOperations = candidates.filter(op => !operations.has(op));
+    if (unlinkedOperations.length) {findings.push({ ...finding('unverified_link'), path, unlinkedOperations });}
+  }
+  if (incomplete) {findings.push(finding('incomplete'));}
+  // An isolated lookup or write is BLE evidence, even without a verified chooser.
+  if (!observed && findings.every(f => ['syntax', 'incomplete', 'too_large'].includes(f.code))) {
+    findings.push(finding('no_ble'));
+  }
+  return { operations: [...operations], findings, ...(omitted.count ? { omitted } : {}) };
 }
 
-function walkDir(dir: string, extensions: string[], maxDepth = 4, depth = 0): string[] {
-  if (depth > maxDepth) return [];
-  const files: string[] = [];
-  try {
-    const entries = fs.readdirSync(dir, { withFileTypes: true });
-    for (const entry of entries) {
-      if (entry.name === 'node_modules' || entry.name === '.git' || entry.name === 'dist') continue;
-      const fullPath = path.join(dir, entry.name);
-      if (entry.isDirectory()) {
-        files.push(...walkDir(fullPath, extensions, maxDepth, depth + 1));
-      } else if (extensions.some((ext) => entry.name.endsWith(ext))) {
-        files.push(fullPath);
-      }
-    }
-  } catch {
-    // Skip inaccessible directories
+export function checkArguments(args: ReadonlyArray<string>) {
+  let intent: Intent | undefined;
+  let brownfield = false;
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === '--brownfield' && !brownfield) {
+      brownfield = true;
+    } else if (args[i] === '--intent' && !intent) {
+      const value = args[++i];
+      intent = INTENTS.find(role => role === value);
+      if (!intent) {return null;}
+    } else {return null;}
   }
-  return files;
+  return { intent };
 }
 
-/**
- * `beacio check --brownfield`: verify an ALREADY-WRITTEN Web Bluetooth app
- * was patched correctly for iOS Safari. Asserts the three brownfield invariants and exits 1 on
- * any failure (so an agent can gate on it). Passes on a patched app; fails on an
- * unpatched one (missing iOS optionalServices + bootstrap-before-gate ordering).
- */
-async function checkBrownfield(projectPath: string): Promise<void> {
-  const issues: string[] = [];
-  console.log('Checking Beacio brownfield integration...\n');
-
-  const detection = detectFramework(projectPath);
-  if (!detection.entryFile) {
-    console.log('  [fail] No entry HTML found to verify (run from the app root).');
-    process.exit(1);
-    return;
-  }
-  const htmlPath = path.join(projectPath, detection.entryFile);
-  const htmlDir = path.dirname(htmlPath);
-  const html = fs.readFileSync(htmlPath, 'utf-8');
-
-  // (ii) bootstrap textually before the first navigator.bluetooth gate.
-  if (bootstrapBeforeGate(html)) {
-    console.log('  [pass] beacio bootstrap loads before the app entry (parse-time gate safe)');
-  } else {
-    issues.push('Bootstrap not found before the first app-entry script in ' + detection.entryFile);
-  }
-
-  // (i) optionalServices on the iOS branch + (iii) no third-party-browser message, across the
-  // requestDevice script(s) the entry HTML references.
-  const scripts = resolveRequestDeviceScripts(projectPath, htmlDir, html);
-  const js = scripts.map((p) => fs.readFileSync(p, 'utf-8')).join('\n');
-
-  if (iosBranchHasOptionalServices(js)) {
-    console.log('  [pass] iOS requestDevice branch declares optionalServices');
-  } else {
-    issues.push('iOS requestDevice branch is missing optionalServices');
-  }
-
-  if (!hasThirdPartyBrowserMessage(js)) {
-    console.log('  [pass] no active-path third-party-browser ("Bluefy / Web BLE browser") message');
-  } else {
-    issues.push('An active-path "Bluefy / Web BLE browser" message is still present');
-  }
-
-  console.log();
-  if (issues.length === 0) {
-    console.log('All brownfield checks passed. Ready for device smoke on a real iPhone.');
-  } else {
-    console.log(`Found ${issues.length} issue(s):`);
-    issues.forEach((i) => console.log(`  [fail] ${i}`));
-    process.exit(1);
-  }
+export function inspectProject(intent?: Intent) {
+  const { findings, operations, omitted } = checkProject(process.cwd());
+  const unlinked = findings.flatMap(issue => issue.unlinkedOperations ?? []);
+  const observed = [...operations, ...unlinked];
+  const missing = intent && checkIntent(intent, observed);
+  if (missing) {findings.unshift(missing);}
+  findings.sort((a, b) => Number(b.severity === 'error') - Number(a.severity === 'error'));
+  return { findings, operations, observed, missing, omitted };
 }
 
-export async function check(args: string[]): Promise<void> {
-  const projectPath = process.cwd();
-  const issues: string[] = [];
-
-  if (args.includes('--brownfield')) {
-    await checkBrownfield(projectPath);
-    return;
+export async function check(args: Array<string>): Promise<void> {
+  const options = checkArguments(args);
+  if (!options) {throw new UsageError('Use beacio check [--brownfield] [--intent <intent>]. See beacio check --help.');}
+  const { operations, findings, omitted } = inspectProject(options.intent);
+  console.log('Static BLE checks. No device or network access.');
+  for (const operation of operations) {console.log('  [found] ' + operation);}
+  for (const f of findings) {
+    const location = f.path ? f.path + (f.line ? ':' + f.line : '') + ' ' : '';
+    console.log(`  [${f.severity}] ${location}${f.code} ${f.fix} ${f.service_uuids?.join(', ') ?? ''} ${f.source_url}`);
   }
-
-  console.log('Checking Beacio integration...\n');
-
-  // 1. Check if @beacio/core is in dependencies. B10-d folded the former
-  // @beacio/detect install-banner surface INTO @beacio/core (@beacio/core/detect),
-  // so @beacio/core is the single package a project needs.
-  const pkgPath = path.join(projectPath, 'package.json');
-  if (fs.existsSync(pkgPath)) {
-    const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf-8'));
-    const allDeps = { ...pkg.dependencies, ...pkg.devDependencies };
-    if (!allDeps['@beacio/core']) {
-      issues.push('Package @beacio/core not found in dependencies');
-    } else {
-      console.log('  [pass] @beacio/core found in dependencies');
-    }
-  } else {
-    // Check for CDN usage in HTML files. `beacio init` (html) writes the
-    // canonical M7-pinned `cdn.beacio.com/@beacio/core@2.1.0/dist/auto.mjs`
-    // ESM import tag (CDN-01 fix — matches `beacio_install_plan`'s
-    // CANONICAL_CDN_BOOTSTRAP_URL). The cdn Worker 400s partial
-    // versions (`@1`, `@1.0`), so this regex requires a FULL three-part
-    // semver — partial refs must NOT be accepted here. `beacio.com/beacio.js`
-    // (the pre-rebrand apex shortener) and `ioswebble.com/detect` are kept
-    // as explicit LEGACY alternatives (the latter is a deliberately-preserved
-    // 301 host — do not remove).
-    const hasCdn = await grepProject(
-      projectPath,
-      /cdn\.beacio\.com\/@beacio\/core@\d+\.\d+\.\d+\/dist\/(auto\.mjs|browser-auto\.global\.js)|beacio\.com\/(beacio|detect)|ioswebble\.com\/detect/
-    );
-    if (!hasCdn) {
-      issues.push('No @beacio/core package or CDN script found');
-    } else {
-      console.log('  [pass] CDN script tag found');
-    }
-  }
-
-  // 2. Search for the initialization call in source files. The html path of
-  // `beacio init` injects the canonical `cdn.beacio.com/@beacio/core@2.1.0/dist/auto.mjs`
-  // ESM import (no package import / no dep), so that URL has to count as
-  // initialization too (CDN-02 fix — the pre-fix regex required `beacio.com/`
-  // immediately followed by `beacio` or `detect`; the canonical URL has
-  // `@beacio/` after the slash, so neither alternation matched). Full-semver
-  // required (partial `@1`/`@1.0` rejected). `beacio.com/beacio.js` (legacy
-  // apex shortener) and `ioswebble.com/detect` (preserved 301 host) remain
-  // explicit LEGACY alternatives — do not remove.
-  const hasInit = await grepProject(
-    projectPath,
-    /@beacio\/detect|cdn\.beacio\.com\/@beacio\/core@\d+\.\d+\.\d+\/dist\/(auto\.mjs|browser-auto\.global\.js)|beacio\.com\/(beacio|detect)|ioswebble\.com\/detect|BeacioProvider|initBeacio/
-  );
-  if (!hasInit) {
-    issues.push('No Beacio initialization found in source files');
-  } else {
-    console.log('  [pass] Beacio initialization found in source files');
-  }
-
-  console.log();
-
-  if (issues.length === 0) {
-    console.log('All checks passed. Beacio integration detected. Ready.');
-  } else {
-    console.log(`Found ${issues.length} issue(s):`);
-    issues.forEach((i) => console.log(`  [fail] ${i}`));
-    process.exit(1);
-  }
+  if (omitted) {console.log(`${omitted.count} additional findings omitted, including ${omitted.errors} errors.`);}
+  if (findings.some(f => f.severity === 'error')) {process.exit(1);}
+  if (findings.length) {console.log('Review the findings locally and run beacio check again.'); return;}
+  console.log('Test the HTTPS page in Safari with beacio enabled. Confirm a live result and verify Stop.');
 }

@@ -1,32 +1,23 @@
 import React, { useEffect, useState, useCallback } from 'react';
 import { SETUP_URL, BEACIO_EVENTS } from '@beacio/core';
-// Reuse the SINGLE canonical onboarding copy block authored in
+// REQ-PRD-03: reuse the SINGLE canonical onboarding copy block authored in
 // @beacio/core/detect so the web banner and this react wizard never drift on the
-// decisive aA → Manage Extensions → Allow Every Website gesture + the first-scan
-// Bluetooth prompt.
-import { SETUP_STEPS } from '@beacio/core/detect';
-import { ExtensionDetector, type ExtensionInstallState } from '../core/ExtensionDetector';
-
-const RETURN_KEY = 'beacio_return';
-
-/**
- * The originating page the user came from (saved in handleInstall before the
- * redirect). Surface this as a VISIBLE return affordance rather
- * than relying on the silent clipboard write. Falls back to the current href.
- */
-function readReturnUrl(): string {
-  const here = typeof window !== 'undefined' ? window.location.href : '';
-  try {
-    const raw = localStorage.getItem(RETURN_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw) as { url?: string };
-      if (parsed.url) return parsed.url;
-    }
-  } catch {
-    /* noop */
-  }
-  return here;
-}
+// decisive every-website grant in Safari's extension settings + the first-scan
+// Bluetooth prompt. The privacy heading and default privacy text come from the
+// same English pack, so the wizard and the install sheet show the
+// same English privacy copy.
+// The return record (`beacio_return`) is core's: the wizard saves and reads it through
+// saveReturnContext / getReturnContext, and removes it with forgetReturnContext once the
+// extension is active (so an app that never runs initBeacio removes it too).
+import {
+  EN_STRINGS,
+  SETUP_STEPS,
+  forgetReturnContext,
+  getReturnContext,
+  saveReturnContext,
+} from '@beacio/core/detect';
+import { ExtensionDetector } from '../core/ExtensionDetector';
+import type { ExtensionInstallState } from '../core/ExtensionDetector';
 
 interface InstallationWizardProps {
   onComplete?: () => void;
@@ -38,35 +29,38 @@ interface InstallationWizardProps {
   /** Operator/app name shown in the prompt */
   operatorName?: string;
   /**
-   * Tier-2 co-brand: partner accent colour applied to the icon tile,
-   * step bullets, primary CTA, and disclosure links. Defaults to the beacio
-   * Apple-blue (#007aff) so an unthemed wizard renders exactly as before.
+   * REQ-SDK-11 (tier-2 co-brand): integrator accent colour applied to the icon tile,
+   * step bullets, primary CTA, and return link. Defaults to the beacio
+   * blue (#006edb), which carries white text at WCAG AA.
    */
   accentColor?: string;
   /**
-   * Partner logo, restricted to an http(s) URL (no raw markup) so it
+   * REQ-SDK-11: integrator logo, restricted to an http(s) URL (no raw markup) so it
    * can never inject script. Validated with `new URL()`; a non-http value is
    * dropped and the default beacio glyph is kept. Rendered as an <img>.
    */
   brandLogoUrl?: string;
-  /** The connected device's display name (e.g. "ACME THERMO"). */
+  /** REQ-SDK-11: the connected device's display name (e.g. "ACME SPEAKER"). */
   deviceName?: string;
-  /** One-shot lead body copy override (e.g. "Connect your ACME THERMO …"). */
+  /** REQ-SDK-11: one-shot lead body copy override (e.g. "Connect your ACME SPEAKER …"). */
   body?: string;
-  /** Privacy reassurance body override (the medical-market trust line). */
+  /**
+   * REQ-SDK-11: privacy body override (the medical-market trust line); defaults to
+   * `EN_STRINGS.privacyBody` from @beacio/core/detect.
+   */
   privacyBody?: string;
   className?: string;
 }
 
 /**
- * Injection guard (mirrors @beacio/core/detect banner.ts safeLogoUrl):
- * a partner logo is accepted ONLY as a URL resolving to an http(s) resource. A
+ * REQ-SDK-11 AC2 injection guard (mirrors @beacio/core/detect banner.ts safeLogoUrl):
+ * an integrator logo is accepted ONLY as a URL resolving to an http(s) resource. A
  * `javascript:`/`data:`/`ftp:` (or any non-http) value is rejected so it can never
  * inject script; relative URLs resolve against the page origin and are allowed.
  * Returns the resolved absolute URL when safe, else null. Never throws.
  */
 function safeLogoUrl(raw: string | undefined): string | null {
-  if (!raw || typeof raw !== 'string') return null;
+  if (!raw || typeof raw !== 'string') {return null;}
   const base = typeof window !== 'undefined' ? window.location.href : 'https://beacio.com';
   try {
     const u = new URL(raw, base);
@@ -104,30 +98,30 @@ export function InstallationWizard({
   const [installState, setInstallState] = useState<ExtensionInstallState>('not-installed');
   const [isChecking, setIsChecking] = useState(true);
   const [dismissed, setDismissed] = useState(false);
-  const detectorRef = React.useRef(new ExtensionDetector());
-  const detector = detectorRef.current;
+  // "Link also copied" is shown only once the clipboard write has succeeded.
+  const [copied, setCopied] = useState(false);
+  const [detector] = React.useState(() => new ExtensionDetector());
 
   const displayName = operatorName || (typeof document !== 'undefined' ? document.title : '') || 'this website';
 
-  // Tier-2 co-brand: resolve the optional theme. The accent defaults
-  // to the beacio Apple-blue, so an unthemed wizard is unchanged; the logo is
-  // URL-validated (else the beacio glyph is kept); `themed` gates the VISIBLE
-  // privacy line + the no-affiliation microcopy (the medical-market trust angle).
-  const accent = accentColor || '#007aff';
+  // REQ-SDK-11 (tier-2 co-brand): resolve the optional theme. The accent defaults
+  // to the beacio blue (#006edb, white text at WCAG AA) and is the only source of
+  // the accent on the four nodes below; the logo is URL-validated (else the
+  // beacio glyph is kept); `themed` swaps the collapsed privacy <details> for the
+  // VISIBLE privacy line + the no-affiliation microcopy (the medical-market trust angle).
+  const accent = accentColor || '#006edb';
   const logoUrl = safeLogoUrl(brandLogoUrl);
   const themed = Boolean(accentColor || logoUrl || deviceName);
   const themedIconStyle: React.CSSProperties = { ...iconStyle, background: accent };
   const themedButtonStyle: React.CSSProperties = { ...buttonStyle, background: accent };
   const themedStepNumStyle: React.CSSProperties = { ...stepNumStyle, background: accent };
-  const themedSummaryStyle: React.CSSProperties = { ...summaryStyle, color: accent };
+  const themedReturnStyle: React.CSSProperties = { ...returnStyle, color: accent };
   // The lead body copy: a top-level `body` override wins, else the default copy
   // (now device-aware when a deviceName is supplied).
   const bodyText =
     body ||
     `To connect to your device, ${displayName}${deviceName ? ` needs to reach your ${deviceName} and` : ''} needs the Beacio Safari extension.`;
-  const privacyText =
-    privacyBody ||
-    'Beacio processes all Bluetooth data locally on your device. No browsing data, device data, or personal information is ever collected or transmitted.';
+  const privacyText = privacyBody || EN_STRINGS.privacyBody;
 
   useEffect(() => {
     const checkInstallation = async () => {
@@ -136,6 +130,7 @@ export function InstallationWizard({
         const state = await detector.detectInstallState();
         setInstallState(state);
         if (state === 'active') {
+          forgetReturnContext();
           onComplete?.();
         } else if (state === 'installed-inactive') {
           onInstalledInactive?.();
@@ -147,27 +142,23 @@ export function InstallationWizard({
       }
     };
 
-    checkInstallation();
+    void checkInstallation();
 
     const handleReady = () => {
+      forgetReturnContext();
       setInstallState('active');
       onComplete?.();
     };
     window.addEventListener(BEACIO_EVENTS.EXTENSION_READY, handleReady);
     return () => window.removeEventListener(BEACIO_EVENTS.EXTENSION_READY, handleReady);
-  }, []);
+  }, [detector, onComplete, onInstalledInactive]);
 
   const handleInstall = useCallback(() => {
-    // Save return context before redirecting
-    try {
-      localStorage.setItem(
-        'beacio_return',
-        JSON.stringify({ url: window.location.href, timestamp: Date.now() })
-      );
-      navigator.clipboard?.writeText(
-        `beacio://return?url=${encodeURIComponent(window.location.href)}`
-      );
-    } catch { /* noop */ }
+    // Save return context before redirecting: core writes the record synchronously, then copies
+    // the page URL; "Link also copied" shows only once that copy succeeded.
+    void saveReturnContext().then((copied) => {
+      if (copied) {setCopied(true);}
+    });
     navigationController.navigateToUrl(startOnboardingUrl || appStoreUrl || SETUP_URL);
   }, [appStoreUrl, startOnboardingUrl]);
 
@@ -176,13 +167,13 @@ export function InstallationWizard({
     try {
       localStorage.setItem(
         'beacio_dismiss_until',
-        String(Date.now() + 14 * 86400000)
+        String(Date.now() + 14 * 86_400_000)
       );
     } catch { /* noop */ }
   }, []);
 
-  if (isChecking) return null;
-  if (installState === 'active' || dismissed) return null;
+  if (isChecking) {return null;}
+  if (installState === 'active' || dismissed) {return null;}
 
   return (
     <div className={className} style={overlayStyle} data-beacio-wizard="" data-beacio-state={installState}>
@@ -192,11 +183,11 @@ export function InstallationWizard({
         <div style={headerStyle} data-beacio-wizard-header="">
           <div style={themedIconStyle} data-beacio-wizard-icon="">
             {logoUrl ? (
-              // URL-validated partner logo replaces the beacio glyph.
+              // REQ-SDK-11: URL-validated integrator logo replaces the beacio glyph.
               <img src={logoUrl} alt="" aria-hidden="true" style={logoImgStyle} />
             ) : (
-              <svg viewBox="0 0 24 24" width="22" height="22" fill="white">
-                <path d="M14.5 11.5c.83 0 1.5-.67 1.5-1.5s-.67-1.5-1.5-1.5-1.5.67-1.5 1.5.67 1.5 1.5 1.5zm-5 0c.83 0 1.5-.67 1.5-1.5S10.33 8.5 9.5 8.5 8 9.17 8 10s.67 1.5 1.5 1.5zm2.5 6.5c2.33 0 4.31-1.46 5.11-3.5H6.89c.8 2.04 2.78 3.5 5.11 3.5zM12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2z"/>
+              <svg viewBox="0 0 24 24" width="22" height="22" fill="white" aria-hidden="true">
+                <path d="M17.71 7.71L12 2h-1v7.59L6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 11 14.41V22h1l5.71-5.71-4.3-4.29 4.3-4.29zM13 5.83l1.88 1.88L13 9.59V5.83zm1.88 10.46L13 18.17v-3.76l1.88 1.88z"/>
               </svg>
             )}
           </div>
@@ -207,17 +198,8 @@ export function InstallationWizard({
           {bodyText}
         </div>
 
-        <div style={metaStyle} data-beacio-wizard-meta="">
-          <span style={starsStyle}>★★★★★</span>
-          <span>4.8</span>
-          <span>·</span>
-          <span>Free</span>
-          <span>·</span>
-          <span>Takes 1 minute</span>
-        </div>
-
-        {/* The real tapped sequence, each grant with its "why" — the
-            aA gesture + the first-scan Bluetooth prompt — reused from @beacio/core/detect. */}
+        {/* REQ-PRD-03: the real tapped sequence, each grant with its "why" — the
+            every-website grant + the first-scan Bluetooth prompt — reused from @beacio/core/detect. */}
         <ol style={stepsStyle} data-beacio-wizard-steps="">
           {SETUP_STEPS.map((s, i) => (
             <li key={s.label} style={stepStyle}>
@@ -228,48 +210,42 @@ export function InstallationWizard({
           ))}
         </ol>
 
-          <button style={themedButtonStyle} onClick={handleInstall} data-beacio-wizard-action="">
+          <button type="button" style={themedButtonStyle} onClick={handleInstall} data-beacio-wizard-action="">
           {installState === 'installed-inactive' ? 'Finish Safari Setup' : 'Start Setup'}
           </button>
 
-        {/* VISIBLE, origin-correct return affordance. */}
-        <a style={returnStyle} href={readReturnUrl()} data-beacio-wizard-return="">
+        {/* REQ-PRD-03 AC4: VISIBLE, origin-correct return affordance. */}
+        <a style={themedReturnStyle} href={getReturnContext().url} data-beacio-wizard-return="">
           Return to {displayName}
         </a>
-        <p style={clipboardNoteStyle} data-beacio-wizard-clipboard-note="">
-          Link also copied — paste it into Safari if this button does not reopen {displayName}.
-        </p>
-
-        <details style={detailsStyle} data-beacio-wizard-details="">
-          <summary style={themedSummaryStyle}>How does this work?</summary>
-          <p style={detailsTextStyle}>
-            Beacio is a free Safari extension that enables Bluetooth communication
-            between this website and your device. After a quick one-time setup, Bluetooth
-            will work seamlessly in Safari.
+        {copied && (
+          <p style={clipboardNoteStyle} data-beacio-wizard-clipboard-note="">
+            Link also copied — paste it into Safari if this link does not reopen {displayName}.
           </p>
-        </details>
+        )}
 
-        <details style={detailsStyle} data-beacio-wizard-details="">
-          <summary style={themedSummaryStyle}>Privacy: No data collected</summary>
-          <p style={detailsTextStyle}>{privacyText}</p>
-        </details>
-
-        {/* VISIBLE trust surfaces (not the collapsed <details>) — the
-            medical-market "No data collected" reassurance + a no-affiliation
-            microcopy line. Neutral install-path framing only (no App-Store-
-            approved/cleared/audited claims). Rendered for co-brand (themed) prompts. */}
-        {themed && (
+        {/* REQ-SDK-11 AC3: co-brand (themed) prompts show VISIBLE trust surfaces in
+            place of the collapsed <details> (the privacy text appears once) —
+            the medical-market privacy reassurance (EN_STRINGS.privacySummary) +
+            a no-affiliation microcopy line. Neutral install-path framing only
+            (no App-Store-approved/cleared/audited claims). */}
+        {themed ? (
           <>
             <p style={visiblePrivacyStyle} data-beacio-wizard-privacy="">
-              Privacy: No data collected — {privacyText}
+              {EN_STRINGS.privacySummary} — {privacyText}
             </p>
             <p style={noAffiliationStyle} data-beacio-wizard-noaffiliation="">
               Beacio is an independent Safari extension and is not affiliated with the device maker.
             </p>
           </>
+        ) : (
+          <details style={detailsStyle} data-beacio-wizard-details="">
+            <summary style={summaryStyle}>{EN_STRINGS.privacySummary}</summary>
+            <p style={detailsTextStyle}>{privacyText}</p>
+          </details>
         )}
 
-        <button style={dismissStyle} onClick={handleDismiss} data-beacio-wizard-dismiss="">
+        <button type="button" style={dismissStyle} onClick={handleDismiss} data-beacio-wizard-dismiss="">
           Not now
         </button>
       </div>
@@ -281,7 +257,7 @@ export function InstallationWizard({
 const overlayStyle: React.CSSProperties = {
   position: 'fixed',
   inset: 0,
-  zIndex: 2147483647,
+  zIndex: 2_147_483_647,
   display: 'flex',
   alignItems: 'flex-end',
   justifyContent: 'center',
@@ -317,7 +293,6 @@ const iconStyle: React.CSSProperties = {
   width: 40,
   height: 40,
   borderRadius: 10,
-  background: '#007aff',
   display: 'flex',
   alignItems: 'center',
   justifyContent: 'center',
@@ -333,22 +308,8 @@ const titleStyle: React.CSSProperties = {
 const bodyStyle: React.CSSProperties = {
   fontSize: 15,
   lineHeight: 1.4,
-  color: '#8e8e93',
+  color: '#636366',
   marginBottom: 16,
-};
-
-const metaStyle: React.CSSProperties = {
-  fontSize: 13,
-  color: '#8e8e93',
-  marginBottom: 20,
-  display: 'flex',
-  alignItems: 'center',
-  gap: 8,
-};
-
-const starsStyle: React.CSSProperties = {
-  color: '#ff9500',
-  letterSpacing: 1,
 };
 
 const stepsStyle: React.CSSProperties = {
@@ -372,7 +333,6 @@ const stepNumStyle: React.CSSProperties = {
   width: 20,
   height: 20,
   borderRadius: '50%',
-  background: '#007aff',
   color: '#fff',
   fontSize: 12,
   fontWeight: 600,
@@ -389,7 +349,7 @@ const stepLabelStyle: React.CSSProperties = {
 
 const stepWhyStyle: React.CSSProperties = {
   display: 'block',
-  color: '#8e8e93',
+  color: '#636366',
   marginTop: 2,
 };
 
@@ -398,9 +358,6 @@ const returnStyle: React.CSSProperties = {
   width: '100%',
   padding: 14,
   marginTop: 10,
-  background: '#34c759',
-  color: '#fff',
-  borderRadius: 12,
   fontSize: 17,
   fontWeight: 600,
   textAlign: 'center',
@@ -410,7 +367,7 @@ const returnStyle: React.CSSProperties = {
 
 const clipboardNoteStyle: React.CSSProperties = {
   fontSize: 12,
-  color: '#8e8e93',
+  color: '#636366',
   textAlign: 'center',
   marginTop: 8,
 };
@@ -419,7 +376,6 @@ const buttonStyle: React.CSSProperties = {
   display: 'block',
   width: '100%',
   padding: 14,
-  background: '#007aff',
   color: '#fff',
   border: 'none',
   borderRadius: 12,
@@ -433,21 +389,22 @@ const detailsStyle: React.CSSProperties = {
   marginTop: 16,
 };
 
+// Unthemed only (a themed prompt has no <details>), so always the default accent.
 const summaryStyle: React.CSSProperties = {
+  color: '#006edb',
   fontSize: 15,
-  color: '#007aff',
   cursor: 'pointer',
   padding: '4px 0',
 };
 
 const detailsTextStyle: React.CSSProperties = {
   fontSize: 13,
-  color: '#8e8e93',
+  color: '#636366',
   lineHeight: 1.5,
   padding: '8px 0 4px',
 };
 
-// Partner logo <img> fills the accent tile (object-fit so any aspect
+// REQ-SDK-11: integrator logo <img> fills the accent tile (object-fit so any aspect
 // ratio sits inside the rounded square without distortion).
 const logoImgStyle: React.CSSProperties = {
   width: '100%',
@@ -455,18 +412,18 @@ const logoImgStyle: React.CSSProperties = {
   objectFit: 'contain',
 };
 
-// The VISIBLE privacy reassurance line (distinct from the collapsed
-// <details>) and the no-affiliation microcopy, for the medical-market trust angle.
+// REQ-SDK-11 AC3: the VISIBLE privacy reassurance line and the no-affiliation
+// microcopy, for the medical-market trust angle.
 const visiblePrivacyStyle: React.CSSProperties = {
   fontSize: 13,
-  color: '#8e8e93',
+  color: '#636366',
   lineHeight: 1.5,
   marginTop: 16,
 };
 
 const noAffiliationStyle: React.CSSProperties = {
   fontSize: 12,
-  color: '#8e8e93',
+  color: '#636366',
   lineHeight: 1.4,
   marginTop: 8,
   textAlign: 'center',
@@ -479,7 +436,7 @@ const dismissStyle: React.CSSProperties = {
   background: 'none',
   border: 'none',
   fontSize: 15,
-  color: '#8e8e93',
+  color: '#636366',
   cursor: 'pointer',
   textAlign: 'center',
   marginTop: 8,

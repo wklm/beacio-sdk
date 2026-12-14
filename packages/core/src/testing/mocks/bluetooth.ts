@@ -5,25 +5,18 @@
  * and can be configured for various test scenarios.
  */
 
-import {
-  MockBleDevice,
-  type MockAdvertisementOptions,
-  type MockDeviceOptions,
-} from './device';
-import type {
-  MockCharacteristicConfig,
-  MockServiceConfig,
-} from './characteristics';
+import { MockBleDevice, assertValidNameFilter } from './device';
+import type { MockAdvertisementOptions, MockDeviceOptions } from './device';
 // S5-D: @beacio/testing is a PUBLISHED package — its messages land in a real consumer's
 // catch exactly like the polyfill's, so its NotFoundErrors are conditions too (both are
-// genuine absences, deliberately sharing DEVICE_NOT_FOUND). RELATIVE import: tsup.
+// genuine absences, deliberately sharing DEVICE_NOT_FOUND). RELATIVE import: tsdown.
 import { MOCK_NO_ADAPTER, MOCK_NO_DEVICE_MATCH, beacioDomException } from '../../error-conditions';
 
 export interface MockBluetoothOptions {
   /** Whether Bluetooth is available (default: true) */
   available?: boolean;
   /** Pre-registered devices that will appear in scans */
-  devices?: MockDeviceOptions[];
+  devices?: Array<MockDeviceOptions>;
 }
 
 const unsupportedExtensionApi = (): Promise<never> =>
@@ -42,6 +35,7 @@ export class MockBluetooth {
   readonly backgroundSync = {
     requestPermission: unsupportedExtensionApi,
     requestBackgroundConnection: unsupportedExtensionApi,
+    declareProgram: unsupportedExtensionApi,
     registerCharacteristicNotifications: unsupportedExtensionApi,
     registerBeaconScanning: unsupportedExtensionApi,
     getRegistrations: unsupportedExtensionApi,
@@ -93,7 +87,13 @@ export class MockBluetooth {
       throw beacioDomException(MOCK_NO_ADAPTER);
     }
 
-    const matching = this._findMatchingDevices(options as Record<string, unknown>);
+    // Validate before matching, as the real canonicalization does: an invalid
+    // filter is a TypeError even when no device is registered.
+    (options as { filters?: Array<BluetoothLEScanFilter> } | undefined)?.filters?.forEach(
+      assertValidNameFilter
+    );
+
+    const matching = this._findMatchingDevices(options);
     if (matching.length === 0) {
       throw beacioDomException(MOCK_NO_DEVICE_MATCH);
     }
@@ -102,7 +102,7 @@ export class MockBluetooth {
     return matching[0].asBluetoothDevice();
   }
 
-  async getDevices(): Promise<BluetoothDevice[]> {
+  async getDevices(): Promise<Array<BluetoothDevice>> {
     return Array.from(this._devices.values()).map((d) =>
       d.asBluetoothDevice()
     );
@@ -114,8 +114,20 @@ export class MockBluetooth {
     if (this._scanActive) {
       throw new DOMException('Scan already in progress', 'InvalidStateError');
     }
+    // Before _scanActive flips, so a rejected call leaves no scan behind and
+    // _matchesScan never sees an invalid filter.
+    options?.filters?.forEach(assertValidNameFilter);
     this._scanActive = true;
-    this._lastScanOptions = options;
+    // Snapshot, as the UA canonicalizes the filters once here: a caller that
+    // mutates its options mid-scan (say namePrefix -> '') must neither change
+    // delivery nor make emitAdvertisement() throw from _matchesScan.
+    this._lastScanOptions = options && {
+      ...options,
+      filters: options.filters?.map((filter) => ({
+        ...filter,
+        services: filter.services && [...filter.services],
+      })),
+    };
     const scan = {
       active: true,
       keepRepeatedDevices: options?.keepRepeatedDevices ?? false,
@@ -126,14 +138,16 @@ export class MockBluetooth {
         scan.active = false;
       },
     } as BluetoothLEScan & { active: boolean };
-    return scan as BluetoothLEScan;
+    return scan;
   }
 
   addEventListener(type: string, listener: EventListener): void {
     if (!this._listeners.has(type)) {
       this._listeners.set(type, new Set());
     }
-    this._listeners.get(type)!.add(listener);
+    const listeners = this._listeners.get(type) ?? new Set();
+    listeners.add(listener);
+    this._listeners.set(type, listeners);
   }
 
   removeEventListener(type: string, listener: EventListener): void {
@@ -172,7 +186,7 @@ export class MockBluetooth {
 
   /** Install this mock instance onto navigator.bluetooth */
   install(): this {
-    if (typeof globalThis.navigator === 'undefined') {
+    if (globalThis.navigator === undefined) {
       return this;
     }
 
@@ -190,7 +204,7 @@ export class MockBluetooth {
 
   /** Restore the previous navigator.bluetooth value */
   uninstall(): void {
-    if (typeof globalThis.navigator === 'undefined') {
+    if (globalThis.navigator === undefined) {
       return;
     }
 
@@ -232,12 +246,12 @@ export class MockBluetooth {
 
   private _findMatchingDevices(
     options?: Record<string, unknown>
-  ): MockBleDevice[] {
+  ): Array<MockBleDevice> {
     if (!options || (options as { acceptAllDevices?: boolean }).acceptAllDevices) {
       return Array.from(this._devices.values());
     }
 
-    const filters = ((options as { filters?: BluetoothLEScanFilter[] }).filters) ?? [];
+    const filters = ((options as { filters?: Array<BluetoothLEScanFilter> }).filters) ?? [];
     return Array.from(this._devices.values()).filter((device) =>
       filters.some((filter: BluetoothLEScanFilter) => device.matchesFilter(filter))
     );
@@ -308,8 +322,4 @@ export function installMockBluetooth(
   return mock.install();
 }
 
-export type {
-  MockServiceConfig,
-  MockCharacteristicConfig,
-  MockAdvertisementOptions,
-};
+export type { MockAdvertisementOptions };

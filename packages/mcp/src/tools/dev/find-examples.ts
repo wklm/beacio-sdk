@@ -1,4 +1,5 @@
-import { ToolInputError, type ToolDefinition } from '../_common.js';
+import { ToolInputError } from '../_common.js';
+import type { ToolDefinition } from '../_common.js';
 import { EXAMPLE_ENTRIES, rankCatalog } from './catalog.js';
 
 interface FindExamplesInput {
@@ -14,13 +15,13 @@ interface ExampleMatch {
 }
 
 interface FindExamplesOutput {
-  matches: ExampleMatch[];
+  matches: Array<ExampleMatch>;
   query: string;
 }
 
 export function runFindExamples(input: FindExamplesInput): FindExamplesOutput {
   if (typeof input.query !== 'string' || input.query.trim().length === 0) {
-    throw new ToolInputError('query must be a non-empty string');
+    throw new ToolInputError('invalid_arguments', 'query must be a non-empty string');
   }
 
   const matches = rankCatalog(EXAMPLE_ENTRIES, input.query, 'examples').map((s) => ({

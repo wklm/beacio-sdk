@@ -1,4 +1,5 @@
-import { ToolInputError, type ToolDefinition } from '../_common.js';
+import { ToolInputError } from '../_common.js';
+import type { ToolDefinition } from '../_common.js';
 import { DOC_ENTRIES, rankCatalog } from './catalog.js';
 
 interface SearchDocsInput {
@@ -13,13 +14,13 @@ interface SearchDocsResult {
 }
 
 interface SearchDocsOutput {
-  results: SearchDocsResult[];
+  results: Array<SearchDocsResult>;
   query: string;
 }
 
 export function runSearchDocs(input: SearchDocsInput): SearchDocsOutput {
   if (typeof input.query !== 'string' || input.query.trim().length === 0) {
-    throw new ToolInputError('query must be a non-empty string');
+    throw new ToolInputError('invalid_arguments', 'query must be a non-empty string');
   }
 
   const results = rankCatalog(DOC_ENTRIES, input.query, 'docs').map((s) => ({
@@ -36,6 +37,6 @@ export const searchDocsTool: ToolDefinition<SearchDocsInput, SearchDocsOutput> =
   name: 'beacio_dev_search_docs',
   title: 'Search Beacio documentation by keyword',
   description:
-    'Search the Beacio documentation index for topics matching a query string. Returns ranked results with URLs to beacio.com docs.',
+    'Search the Beacio documentation index for topics matching a query string. Returns ranked results with links to beacio.com and the public SDK.',
   run: runSearchDocs,
 };

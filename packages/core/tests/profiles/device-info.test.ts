@@ -1,4 +1,4 @@
-import { describe, expect, it, jest } from '@jest/globals';
+import { describe, expect, it, vi } from 'vitest';
 import { DeviceInfoProfile } from '../../src/profiles/device-info';
 import type { BeacioDevice } from '../../src/index';
 
@@ -8,24 +8,24 @@ function stringToDataView(str: string): DataView {
   return new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
 }
 
-function makeDataView(bytes: number[]): DataView {
+function makeDataView(bytes: Array<number>): DataView {
   return new DataView(new Uint8Array(bytes).buffer);
 }
 
 function createMockDevice(readMap: Record<string, DataView>): BeacioDevice {
   return {
-    connect: jest.fn(async () => undefined),
-    read: jest.fn((_service: string, characteristic: string) => {
+    connect: vi.fn(async () => undefined),
+    read: vi.fn((_service: string, characteristic: string) => {
       if (readMap[characteristic]) {
         return Promise.resolve(readMap[characteristic]);
       }
       return Promise.reject(new Error(`Characteristic ${characteristic} not found`));
     }),
-    write: jest.fn(async () => undefined),
-    writeWithoutResponse: jest.fn(async () => undefined),
-    subscribe: jest.fn(() => jest.fn()),
-    getWriteLimits: jest.fn(async () => ({ withResponse: 512, withoutResponse: 512 })),
-    getMtu: jest.fn(async () => 23),
+    write: vi.fn(async () => undefined),
+    writeWithoutResponse: vi.fn(async () => undefined),
+    subscribe: vi.fn(() => vi.fn()),
+    getWriteLimits: vi.fn(async () => ({ withResponse: 512, withoutResponse: 512 })),
+    getMtu: vi.fn(async () => 23),
   } as unknown as BeacioDevice;
 }
 

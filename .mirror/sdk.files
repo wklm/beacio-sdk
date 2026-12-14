@@ -1,8 +1,17 @@
 packages
 package.json
+.agents
+.claude-plugin
+.codex-plugin
+.cursor-plugin
 .cursorrules
 .github
 AGENTS.md
 README.md
+context7.json
+design-assets
+examples
+gemini-extension.json
 llms.txt
+skills
 tsconfig.json

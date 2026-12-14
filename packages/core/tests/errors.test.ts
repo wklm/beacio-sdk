@@ -1,5 +1,5 @@
-import { describe, expect, it } from '@jest/globals';
-import { BeacioError } from '../src/errors';
+import { describe, expect, it } from 'vitest';
+import { BeacioError, withRetryUntil } from '../src/errors';
 
 describe('BeacioError', () => {
   it('sets code, suggestion, and name', () => {
@@ -13,8 +13,18 @@ describe('BeacioError', () => {
 
   it('sets retriable metadata for transient codes', () => {
     expect(new BeacioError('TIMEOUT').isRetriable).toBe(true);
-    expect(new BeacioError('WRITE_INCOMPLETE').isRetriable).toBe(true);
+    expect(new BeacioError('WRITE_INCOMPLETE').isRetriable).toBe(false);
     expect(new BeacioError('PERMISSION_DENIED').isRetriable).toBe(false);
+  });
+
+  it.each(['WRITE_INCOMPLETE', 'CONSENT_REQUIRED'] as const)('does not repeat %s even with attempts left', async code => {
+    let calls = 0;
+    const failure = new BeacioError(code);
+    await expect(withRetryUntil(async () => {
+      calls++;
+      throw failure;
+    }, { maxAttempts: 3, delayMs: 0, backoffMultiplier: 1 }, new AbortController().signal)).rejects.toBe(failure);
+    expect(calls).toBe(1);
   });
 
   it('uses custom message instead of default suggestion for message', () => {
@@ -44,8 +54,12 @@ describe('BeacioError.from', () => {
   // (the user dismissed the picker) AND a pile of genuine failures onto the same
   // DOMException name — see third_party/blink/renderer/modules/bluetooth/
   // bluetooth_error.cc lines 148-178. The message is the ONLY discriminator, and
-  // the beacio polyfill reproduces Chromium's cancellation string verbatim
-  // (src/extension/page-bootstrap.ts:384, src/beacio/api/bluetooth.ts:563).
+  // the beacio polyfill reproduces Chromium's cancellation string verbatim at
+  // both emitters — `activationRefusal` in src/extension/page/site-gate.ts,
+  // which mints the activation-dismissed row, and `requestDevice`'s
+  // USER_CANCELLED branch in src/beacio/api/bluetooth.ts, which throws through
+  // `beacioDomException(CHOOSER_CANCELLED)`. Cited by SYMBOL: the line anchors
+  // this note used to carry had both rotted (they now point at unrelated code).
   // Callers that suppress cancellation MUST therefore be able to tell them apart
   // from `code` alone — a caller must never have to re-sniff the raw message.
   // ---------------------------------------------------------------------------
@@ -125,7 +139,7 @@ describe('BeacioError.from', () => {
   });
 });
 
-// "even a raw alert(error.toString()) reads as guidance". A native
+// REQ-SDK-05 AC6: "even a raw alert(error.toString()) reads as guidance". A native
 // DOMException/Error can carry a multi-line stack and engine/competitor jargon in
 // its .message; today BeacioError.from passes that raw text straight through for
 // pass-through codes (TIMEOUT, DEVICE_DISCONNECTED, GATT_OPERATION_FAILED, …), so a
@@ -134,7 +148,7 @@ describe('BeacioError.from', () => {
 // no 'Bluefy', no literal 'undefined', and no raw stack-frame token — while the
 // meaningful FIRST line of a clean native message is still preserved (no regression
 // to the message-passthrough tests above).
-describe('BeacioError.from sanitises .message so error.toString() leaks no stack/competitor', () => {
+describe('REQ-SDK-05 AC6: BeacioError.from sanitises .message so error.toString() leaks no stack/competitor', () => {
   // A realistic dirty native message: a human first line, then engine jargon, a
   // competitor name, a native URL, and stack frames — exactly what WebKit/a polyfill
   // bridge can surface on the navigator.bluetooth path.

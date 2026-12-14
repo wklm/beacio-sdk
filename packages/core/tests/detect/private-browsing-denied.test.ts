@@ -1,5 +1,6 @@
+import type { Mock } from 'vitest';
 /**
- * Private Browsing + per-origin "Deny" dead-end detection guard.
+ * REQ-SDK-17 — Private Browsing + per-origin "Deny" dead-end detection guard.
  *
  * Two iOS-Safari dead ends both look like 'not-installed' to detect.ts today, so
  * initBeacio() falls through to the generic "install the app" sheet — misleading
@@ -13,32 +14,33 @@
  *  2. PER-ORIGIN 'DENY' with markers SUPPRESSED — a prior "Deny" can leave the
  *     extension so inert that NO markers are set (state resolves 'not-installed'),
  *     yet navigator.bluetooth is defined and getAvailability() === false. The
- *     existing isOriginDenied() derivation runs ONLY inside the
+ *     existing REQ-SDK-03 isOriginDenied() derivation runs ONLY inside the
  *     installState==='active' branch, so this marker-suppressed case escapes it and
- *     again gets the generic install sheet instead of the aA -> Manage Extensions
- *     -> Allow-on-this-website guidance (the existing 'denied' copy block).
+ *     again gets the generic install sheet instead of the allow-on-every-website
+ *     guidance (the existing 'denied' copy block).
  *
  * iOS exposes no reliable Private-Browsing API, so the heuristic is BEST-EFFORT
  * (a localStorage write-probe that throws) and STRICTLY guarded behind isIOSSafari
  * so it can never downgrade a desktop browser (AC3).
  *
  * Strategy mirrors events.test.ts (drive the REAL initBeacio with the REAL banner)
- * + install-state.test.ts (control the detect inputs): jest.spyOn the detect
+ * + install-state.test.ts (control the detect inputs): vi.spyOn the detect
  * module's getExtensionInstallState / isIOSSafari (the same module instance the
  * dynamic import in index.ts resolves), stub navigator.bluetooth on the jsdom
  * global, and assert the rendered #beacio-banner's data-beacioState + visible copy.
  *
  * This FAILS on the current tree: there is no 'private-browsing' BannerState
- * (ts-jest compile error on the cast) and initBeacio derives neither dead end. The
- * fix makes it pass while the existing detect suite stays green. jsdom; @jest/globals
- * import style (project_jest_globals_import_gotcha).
+ * (native TypeScript compile error on the cast) and initBeacio derives neither dead end. The
+ * fix makes it pass while the existing detect suite stays green. jsdom; vitest
+ * import style (explicit test imports).
  *
  * Run via:
- *   npx jest --config packages/detect/jest.config.js --rootDir packages/detect private-browsing-denied
+ *   npm test -w packages/core -- detect/private-browsing-denied
  */
-import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as detect from '../../src/detect/detect';
-import { type BannerState, removeInstallBanner, showInstallBanner } from '../../src/detect/banner';
+import { removeInstallBanner, showInstallBanner } from '../../src/detect/banner';
+import type { BannerState } from '../../src/detect/banner';
 import { initBeacio } from '../../src/detect/index';
 
 const DISMISS_KEY = 'beacio_dismiss_until';
@@ -67,7 +69,7 @@ function bannerState(): string | undefined {
 
 /** Full rendered banner text (normalised whitespace). */
 function bannerText(): string {
-  return (bannerEl()?.textContent || '').replace(/\s+/g, ' ');
+  return (bannerEl()?.textContent || '').replaceAll(/\s+/g, ' ');
 }
 
 function setBluetooth(value: unknown): void {
@@ -91,12 +93,12 @@ function clearBluetooth(): void {
  */
 function makeStorageWriteThrow() {
   const proto = Object.getPrototypeOf(window.localStorage) as Storage;
-  return jest.spyOn(proto, 'setItem').mockImplementation(() => {
+  return vi.spyOn(proto, 'setItem').mockImplementation(() => {
     throw new DOMException('exceeded the quota', 'QuotaExceededError');
   });
 }
 
-describe('initBeacio routes the Private Browsing + marker-suppressed denied dead ends', () => {
+describe('REQ-SDK-17 initBeacio routes the Private Browsing + marker-suppressed denied dead ends', () => {
   beforeEach(() => {
     clearBeacioStorage();
     document.body.innerHTML = '';
@@ -105,15 +107,15 @@ describe('initBeacio routes the Private Browsing + marker-suppressed denied dead
     clearBluetooth();
     // The two dead ends both present as a marker-less 'not-installed' to detect.ts;
     // pin that input so the routing decision is the only thing under test.
-    jest.spyOn(detect, 'getExtensionInstallState').mockResolvedValue('not-installed');
+    vi.spyOn(detect, 'getExtensionInstallState').mockResolvedValue('not-installed');
     // Default: iOS Safari (the platform the heuristics are scoped to). AC3 overrides.
-    jest.spyOn(detect, 'isIOSSafari').mockReturnValue(true);
+    vi.spyOn(detect, 'isIOSSafari').mockReturnValue(true);
   });
 
   afterEach(() => {
     removeInstallBanner();
     document.body.innerHTML = '';
-    jest.restoreAllMocks();
+    vi.restoreAllMocks();
     clearBluetooth();
     clearBeacioStorage();
   });
@@ -122,7 +124,7 @@ describe('initBeacio routes the Private Browsing + marker-suppressed denied dead
   it('AC1: a Private-Browsing heuristic hit shows the "open a normal tab" hint, not the install sheet', async () => {
     makeStorageWriteThrow();
 
-    await initBeacio({ operatorName: 'Example & Co' });
+    await initBeacio({ operatorName: 'Acme Audio' });
 
     expect(bannerEl()).not.toBeNull();
     // Routed to the dedicated private-browsing funnel position …
@@ -145,25 +147,25 @@ describe('initBeacio routes the Private Browsing + marker-suppressed denied dead
     // unavailable HERE → the per-origin "Deny" left it inert.
     setBluetooth({ getAvailability: async () => false });
 
-    await initBeacio({ operatorName: 'Example & Co' });
+    await initBeacio({ operatorName: 'Acme Audio' });
 
     expect(bannerEl()).not.toBeNull();
     expect(bannerState()).toBe('denied');
     expect(bannerState()).not.toBe('not-installed');
-    // Reuses the per-site-denied copy block verbatim (no new copy).
-    expect(bannerText()).toContain('Allow on Every Website');
-    expect(bannerText()).toMatch(/\bAA\b|address bar/);
+    // Reuses the REQ-SDK-03 per-site-denied copy block verbatim (no new copy).
+    expect(bannerText()).toMatch(/allow it on every website/i);
+    expect(bannerText()).toContain("Safari's extension settings");
     // Half-onboarded state → no install CTA back to the store.
     expect(bannerEl()!.querySelector('#bc-install')).toBeNull();
   });
 
   // ── AC3: no-op on non-iOS-Safari (the whole initBeacio body is gated) ───────
   it('AC3: on non-iOS-Safari, neither heuristic runs — no banner even with the PB signal + denied surface', async () => {
-    (detect.isIOSSafari as jest.Mock).mockReturnValue(false);
+    (detect.isIOSSafari as Mock).mockReturnValue(false);
     const setItemSpy = makeStorageWriteThrow();
     setBluetooth({ getAvailability: async () => false });
 
-    await initBeacio({ operatorName: 'Example & Co' });
+    await initBeacio({ operatorName: 'Acme Audio' });
 
     // isIOSSafari() short-circuits initBeacio before any detection/heuristic runs.
     expect(bannerEl()).toBeNull();
@@ -175,7 +177,7 @@ describe('initBeacio routes the Private Browsing + marker-suppressed denied dead
   it('AC3: iOS-Safari with NO PB signal and NO denied surface falls back to the generic install sheet', async () => {
     // localStorage works (no throw) and navigator.bluetooth is undefined → neither
     // dead end is detected, so the established 'not-installed' path is preserved.
-    await initBeacio({ operatorName: 'Example & Co' });
+    await initBeacio({ operatorName: 'Acme Audio' });
 
     expect(bannerEl()).not.toBeNull();
     expect(bannerState()).toBe('not-installed');
@@ -188,7 +190,7 @@ describe('initBeacio routes the Private Browsing + marker-suppressed denied dead
 // The 'private-browsing' BannerState renders the hint with NO install CTA and an
 // EMPTY step strip (the action is "open a normal tab", not a Settings walkthrough).
 
-describe('Banner renders the private-browsing state (no install CTA, empty step strip)', () => {
+describe('REQ-SDK-17 banner renders the private-browsing state (no install CTA, empty step strip)', () => {
   beforeEach(() => {
     clearBeacioStorage();
     document.body.innerHTML = '';

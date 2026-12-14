@@ -60,6 +60,7 @@ export class DeviceInfoProfile extends BaseProfile {
     return this.readString('model_number_string');
   }
 
+  /** Web Bluetooth blocks 0x2A25. Prefer readModelNumber() or readManufacturerName(). */
   async readSerialNumber(): Promise<string> {
     return this.readString('serial_number_string');
   }

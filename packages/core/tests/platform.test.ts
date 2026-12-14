@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, jest } from '@jest/globals';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { detectPlatform, getBluetoothAPI } from '../src/platform';
 
 // Save original navigator
@@ -25,18 +25,17 @@ describe('detectPlatform', () => {
     mockNavigator(undefined);
     // detectPlatform checks typeof navigator === 'undefined'
     // With jsdom, navigator always exists, so we need to remove it
-    // @ts-ignore
     delete (globalThis as { navigator?: Navigator }).navigator;
     expect(detectPlatform()).toBe('unsupported');
   });
 
   it('returns safari-extension when navigator.beacio.__beacio is true', () => {
-    mockNavigator({ beacio: { __beacio: true, requestDevice: jest.fn() } });
+    mockNavigator({ beacio: { __beacio: true, requestDevice: vi.fn() } });
     expect(detectPlatform()).toBe('safari-extension');
   });
 
   it('returns native when navigator.bluetooth exists without CDN stub', () => {
-    mockNavigator({ bluetooth: { requestDevice: jest.fn() } });
+    mockNavigator({ bluetooth: { requestDevice: vi.fn() } });
     expect(detectPlatform()).toBe('native');
   });
 
@@ -53,19 +52,18 @@ describe('detectPlatform', () => {
 
 describe('getBluetoothAPI', () => {
   it('returns null when navigator is undefined', () => {
-    // @ts-ignore
     delete (globalThis as { navigator?: Navigator }).navigator;
     expect(getBluetoothAPI()).toBeNull();
   });
 
   it('returns beacio object for safari-extension', () => {
-    const beacio = { __beacio: true, requestDevice: jest.fn() };
+    const beacio = { __beacio: true, requestDevice: vi.fn() };
     mockNavigator({ beacio });
     expect(getBluetoothAPI()).toBe(beacio);
   });
 
   it('returns bluetooth object for native', () => {
-    const bluetooth = { requestDevice: jest.fn() };
+    const bluetooth = { requestDevice: vi.fn() };
     mockNavigator({ bluetooth });
     expect(getBluetoothAPI()).toBe(bluetooth);
   });

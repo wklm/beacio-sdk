@@ -60,7 +60,7 @@ function CharacteristicItem({ characteristic, device, onSelect }: Characteristic
   }, [isNotifying, subscribe, unsubscribe]);
 
   const formatValue = useCallback((value: DataView | null) => {
-    if (!value) return 'No data';
+    if (!value) {return 'No data';}
     
     const bytes = Array.from(new Uint8Array(value.buffer));
     const hex = bytes.map(b => b.toString(16).padStart(2, '0')).join(' ');
@@ -68,7 +68,7 @@ function CharacteristicItem({ characteristic, device, onSelect }: Characteristic
     
     return {
       hex,
-      text: text.replace(/./gs, (ch) => {
+      text: text.replaceAll(/./gs, (ch) => {
         const c = ch.charCodeAt(0);
         return c <= 0x1f || (c >= 0x7f && c <= 0x9f) ? '.' : ch;
       }),
@@ -82,7 +82,7 @@ function CharacteristicItem({ characteristic, device, onSelect }: Characteristic
   return (
     <li className="characteristic-item" data-beacio-characteristic="">
       <div className="characteristic-header" data-beacio-characteristic-header="">
-        <button
+        <button type="button"
           className="characteristic-name"
           onClick={() => onSelect?.(characteristic.uuid)}
           aria-label={`Select characteristic ${characteristicName}`}
@@ -101,7 +101,7 @@ function CharacteristicItem({ characteristic, device, onSelect }: Characteristic
 
       <div className="characteristic-controls">
         {properties?.read && (
-          <button onClick={handleRead} className="control-button read">
+          <button type="button" onClick={handleRead} className="control-button read">
             Read
           </button>
         )}
@@ -115,14 +115,14 @@ function CharacteristicItem({ characteristic, device, onSelect }: Characteristic
               placeholder="Enter value to write"
               className="write-input"
             />
-            <button onClick={handleWrite} className="control-button write">
+            <button type="button" onClick={handleWrite} className="control-button write">
               Write
             </button>
           </div>
         )}
         
         {properties?.notify && (
-          <button onClick={handleNotifications} className="control-button notify">
+          <button type="button" onClick={handleNotifications} className="control-button notify">
             {isNotifying ? 'Stop Notify' : 'Start Notify'}
           </button>
         )}
@@ -157,7 +157,7 @@ function CharacteristicItem({ characteristic, device, onSelect }: Characteristic
 
 function ServiceItem({ service, isExpanded, onToggle, onCharacteristicSelect }: ServiceItemProps) {
   const serviceName = getServiceDisplayName(service.uuid);
-  const [characteristics, setCharacteristics] = useState<BluetoothRemoteGATTCharacteristic[]>([]);
+  const [characteristics, setCharacteristics] = useState<Array<BluetoothRemoteGATTCharacteristic>>([]);
   const [loadingChars, setLoadingChars] = useState(false);
   
   useEffect(() => {
@@ -176,14 +176,18 @@ function ServiceItem({ service, isExpanded, onToggle, onCharacteristicSelect }: 
   
   return (
     <li className="service-item" data-beacio-service="" data-beacio-state={isExpanded ? 'expanded' : 'collapsed'}>
-      <button
+      <button type="button"
         className="service-header"
         onClick={onToggle}
         aria-expanded={isExpanded}
         aria-label={`${isExpanded ? 'Collapse' : 'Expand'} ${serviceName}`}
         data-beacio-service-header=""
       >
-        <span className="expand-icon">{isExpanded ? '▼' : '▶'}</span>
+        <span className="expand-icon" aria-hidden="true" style={{ display: 'inline-flex', alignItems: 'center' }}>
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" style={{ display: 'block' }}>
+            <path d={isExpanded ? 'M5 8h14l-7 11z' : 'M8 5v14l11-7z'} />
+          </svg>
+        </span>
         <span className="service-name" data-beacio-service-name="">{serviceName}</span>
         <span className="service-type" data-beacio-service-type="">{service.isPrimary ? 'Primary' : 'Secondary'}</span>
       </button>
@@ -223,7 +227,7 @@ export function ServiceExplorer({
 
   useEffect(() => {
     if (autoConnect && !isConnected && !isConnecting && device) {
-      connect();
+      void connect();
     }
   }, [autoConnect, isConnected, isConnecting, connect, device]);
 
@@ -262,26 +266,23 @@ export function ServiceExplorer({
         {device && (
           <div className="device-info" data-beacio-device-info="">
             <span className="device-name" data-beacio-device-name="">{device.name || 'Unknown Device'}</span>
-            <span className={`connection-status ${connectionState}`} data-beacio-device-status="">
-              {connectionState}
-            </span>
           </div>
         )}
       </div>
 
       <div className="explorer-controls" data-beacio-explorer-controls="">
         {!isConnected && !isConnecting && (
-          <button onClick={() => { void connect(); }} className="connection-button connect">
+          <button type="button" onClick={() => { void connect(); }} className="connection-button connect">
             Connect to Device
           </button>
         )}
         {isConnected && (
-          <button onClick={disconnect} className="connection-button disconnect">
+          <button type="button" onClick={disconnect} className="connection-button disconnect">
             Disconnect
           </button>
         )}
         {isConnecting && (
-          <button disabled className="connection-button connecting">
+          <button type="button" disabled className="connection-button connecting">
             Connecting...
           </button>
         )}
@@ -289,7 +290,6 @@ export function ServiceExplorer({
 
       {error && (
         <div className="explorer-error" role="alert" data-beacio-explorer-error="">
-          <span className="error-icon">⚠</span>
           <span className="error-message">{error.message}</span>
         </div>
       )}
@@ -302,9 +302,6 @@ export function ServiceExplorer({
 
       {isConnected && services.length > 0 && (
         <div className="services-container" data-beacio-services-container="">
-          <div className="services-summary" data-beacio-services-summary="">
-            Found {services.length} service(s)
-          </div>
           <ul className="services-list" role="tree" data-beacio-service-list="">
             {services.map(service => (
               <ServiceItem

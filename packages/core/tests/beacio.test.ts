@@ -1,18 +1,19 @@
-import { describe, expect, it, jest } from '@jest/globals';
+
+import { describe, expect, it, vi } from 'vitest';
 import { Beacio } from '../src/beacio';
 import { DEFAULT_BEACIO_OPTIONS } from '../src/types';
 
 type MockBluetooth = {
-  requestDevice: ReturnType<typeof jest.fn>;
-  getAvailability: ReturnType<typeof jest.fn>;
-  getDevices?: ReturnType<typeof jest.fn>;
+  requestDevice: ReturnType<typeof vi.fn>;
+  getAvailability: ReturnType<typeof vi.fn>;
+  getDevices?: ReturnType<typeof vi.fn>;
 };
 
 /** Shape of the options object forwarded to navigator.bluetooth.requestDevice. */
 type RequestForward = {
-  filters?: Array<{ services?: string[]; namePrefix?: string; name?: string }>;
-  exclusionFilters?: Array<{ services?: string[]; namePrefix?: string; name?: string }>;
-  optionalServices?: string[];
+  filters?: Array<{ services?: Array<string>; namePrefix?: string; name?: string }>;
+  exclusionFilters?: Array<{ services?: Array<string>; namePrefix?: string; name?: string }>;
+  optionalServices?: Array<string>;
   acceptAllDevices?: boolean;
 };
 
@@ -26,15 +27,15 @@ function setNavigatorBluetooth(bluetooth: MockBluetooth) {
 
 describe('Beacio.requestDevice', () => {
   it('normalizes service UUID fields before forwarding request options', async () => {
-    const requestDevice = jest.fn(async () => ({ id: 'device-1', addEventListener: jest.fn(), gatt: { connect: jest.fn() } }));
-    setNavigatorBluetooth({ requestDevice, getAvailability: jest.fn() });
+    const requestDevice = vi.fn(async () => ({ id: 'device-1', addEventListener: vi.fn(), gatt: { connect: vi.fn() } }));
+    setNavigatorBluetooth({ requestDevice, getAvailability: vi.fn() });
 
     const ble = new Beacio();
     await ble.requestDevice({
       filters: [{ services: ['heart_rate', '180F'], namePrefix: 'HR' }],
       exclusionFilters: [{ services: ['0000180D', '12345678-1234-1234-1234-ABCDEFABCDEF'], name: 'Skip' }],
       optionalServices: ['battery_service', '12345678-1234-1234-1234-ABCDEFABCDEF'],
-      optionalManufacturerData: [0x004C],
+      optionalManufacturerData: [0x00_4C],
     });
 
     const firstCall = requestDevice.mock.calls[0] as unknown as [unknown] | undefined;
@@ -57,13 +58,13 @@ describe('Beacio.requestDevice', () => {
         '0000180f-0000-1000-8000-00805f9b34fb',
         '12345678-1234-1234-1234-abcdefabcdef',
       ],
-      optionalManufacturerData: [0x004C],
+      optionalManufacturerData: [0x00_4C],
     });
   });
 
   it('keeps default acceptAllDevices behavior when options are omitted', async () => {
-    const requestDevice = jest.fn(async () => ({ id: 'device-2', addEventListener: jest.fn(), gatt: { connect: jest.fn() } }));
-    setNavigatorBluetooth({ requestDevice, getAvailability: jest.fn() });
+    const requestDevice = vi.fn(async () => ({ id: 'device-2', addEventListener: vi.fn(), gatt: { connect: vi.fn() } }));
+    setNavigatorBluetooth({ requestDevice, getAvailability: vi.fn() });
 
     const ble = new Beacio();
     await ble.requestDevice();
@@ -73,22 +74,22 @@ describe('Beacio.requestDevice', () => {
   });
 });
 
-describe('Beacio.registerServices / defaultOptionalServices', () => {
+describe('Beacio.registerServices / defaultOptionalServices (REQ-SDK-08)', () => {
   // Canonical lowercase 128-bit forms the SDK normalizes these aliases to.
   const HEART_RATE = '0000180d-0000-1000-8000-00805f9b34fb';
   const BATTERY = '0000180f-0000-1000-8000-00805f9b34fb';
   const DEVICE_INFO = '0000180a-0000-1000-8000-00805f9b34fb';
-  const VENDOR_SERVICE = '7ec2bc12-0792-42d0-a1a3-a44a2c52e5b8';
+  const VENDOR_SERVICE = '00000001-1234-4abc-8def-0123456789ab';
 
   function mockBluetooth() {
-    const requestDevice = jest.fn(async () => ({ id: 'device-reg', addEventListener: jest.fn(), gatt: { connect: jest.fn() } }));
-    setNavigatorBluetooth({ requestDevice, getAvailability: jest.fn() });
+    const requestDevice = vi.fn(async () => ({ id: 'device-reg', addEventListener: vi.fn(), gatt: { connect: vi.fn() } }));
+    setNavigatorBluetooth({ requestDevice, getAvailability: vi.fn() });
     return requestDevice;
   }
 
-  function forwardedOptions(requestDevice: ReturnType<typeof jest.fn>): RequestForward {
+  function forwardedOptions(requestDevice: ReturnType<typeof vi.fn>): RequestForward {
     const firstCall = requestDevice.mock.calls[0] as unknown as [RequestForward] | undefined;
-    return firstCall?.[0] ?? ({} as RequestForward);
+    return firstCall?.[0] ?? ({});
   }
 
   it('(a) empty registry is a no-op: forwarded options are unchanged from today', async () => {
@@ -206,11 +207,11 @@ describe('Beacio.registerServices / defaultOptionalServices', () => {
 
 describe('Beacio.getDevices', () => {
   it('returns wrapped devices when the platform exposes getDevices', async () => {
-    const getDevices = jest.fn(async () => ([
-      { id: 'device-1', name: 'One', addEventListener: jest.fn(), gatt: { connect: jest.fn() } },
-      { id: 'device-2', name: 'Two', addEventListener: jest.fn(), gatt: { connect: jest.fn() } },
+    const getDevices = vi.fn(async () => ([
+      { id: 'device-1', name: 'One', addEventListener: vi.fn(), gatt: { connect: vi.fn() } },
+      { id: 'device-2', name: 'Two', addEventListener: vi.fn(), gatt: { connect: vi.fn() } },
     ]));
-    setNavigatorBluetooth({ requestDevice: jest.fn(), getAvailability: jest.fn(), getDevices });
+    setNavigatorBluetooth({ requestDevice: vi.fn(), getAvailability: vi.fn(), getDevices });
 
     const ble = new Beacio();
     const devices = await ble.getDevices();
@@ -220,7 +221,7 @@ describe('Beacio.getDevices', () => {
   });
 
   it('returns an empty list when getDevices is unavailable', async () => {
-    setNavigatorBluetooth({ requestDevice: jest.fn(), getAvailability: jest.fn() });
+    setNavigatorBluetooth({ requestDevice: vi.fn(), getAvailability: vi.fn() });
 
     const ble = new Beacio();
 
@@ -229,34 +230,34 @@ describe('Beacio.getDevices', () => {
 
   it('exposes unified backgroundSync and peripheral surfaces from the runtime bluetooth object', async () => {
     const backgroundSync = {
-      connect: jest.fn(),
-      subscribe: jest.fn(),
-      scan: jest.fn(),
-      list: jest.fn(),
-      requestPermission: jest.fn(),
-      requestBackgroundConnection: jest.fn(),
-      registerCharacteristicNotifications: jest.fn(),
-      registerBeaconScanning: jest.fn(),
-      getRegistrations: jest.fn(),
-      unregister: jest.fn(),
-      update: jest.fn(),
-      destroy: jest.fn(),
+      connect: vi.fn(),
+      subscribe: vi.fn(),
+      scan: vi.fn(),
+      list: vi.fn(),
+      requestPermission: vi.fn(),
+      requestBackgroundConnection: vi.fn(),
+      registerCharacteristicNotifications: vi.fn(),
+      registerBeaconScanning: vi.fn(),
+      getRegistrations: vi.fn(),
+      unregister: vi.fn(),
+      update: vi.fn(),
+      destroy: vi.fn(),
     };
     const peripheral = {
       advertising: false,
-      advertise: jest.fn(),
-      stopAdvertising: jest.fn(),
-      addEventListener: jest.fn(),
-      removeEventListener: jest.fn(),
+      advertise: vi.fn(),
+      stopAdvertising: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
       onwriterequest: null,
       onconnectionstatechange: null,
       onadvertisingstatechange: null,
-      destroy: jest.fn(),
+      destroy: vi.fn(),
     };
     setNavigatorBluetooth({
-      requestDevice: jest.fn(),
-      getAvailability: jest.fn(),
-      getDevices: jest.fn(),
+      requestDevice: vi.fn(),
+      getAvailability: vi.fn(),
+      getDevices: vi.fn(),
       backgroundSync,
       peripheral,
       __beacio: true,
@@ -269,11 +270,27 @@ describe('Beacio.getDevices', () => {
   });
 
   it('provides explicit unsupported proxies for relay-only APIs when unavailable', async () => {
-    setNavigatorBluetooth({ requestDevice: jest.fn(), getAvailability: jest.fn() });
+    setNavigatorBluetooth({ requestDevice: vi.fn(), getAvailability: vi.fn() });
 
     const ble = new Beacio();
 
     expect(() => ble.backgroundSync.list()).toThrow('This Beacio feature requires the iOS Safari Beacio extension runtime.');
     expect(() => ble.peripheral.advertise({})).toThrow('This Beacio feature requires the iOS Safari Beacio extension runtime.');
+  });
+
+  // P1c: a background program runs in the Safari extension's own window, so without the
+  // extension's runtime the SDK refuses it like every other runtime-only API.
+  it('refuses a background program without the extension runtime', () => {
+    setNavigatorBluetooth({ requestDevice: vi.fn(), getAvailability: vi.fn() });
+
+    const ble = new Beacio();
+
+    expect(() =>
+      ble.backgroundSync.declareProgram({
+        deviceId: 'device-1',
+        characteristicId: 'char-1',
+        cycle: { frames: [[0x01]], timer: { cadence: 'windowOnly', windowMs: 500 } },
+      }),
+    ).toThrow('This Beacio feature requires the iOS Safari Beacio extension runtime.');
   });
 });

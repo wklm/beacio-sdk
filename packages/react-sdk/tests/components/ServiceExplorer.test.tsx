@@ -1,29 +1,41 @@
+import type { MockedFunction } from 'vitest';
 import React from 'react';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
-import '@testing-library/jest-dom';
+import { render, screen, fireEvent, act } from '@testing-library/react';
 import { ServiceExplorer } from '../../src/components/ServiceExplorer';
 import { useDevice } from '../../src/hooks/useDevice';
 import { useCharacteristic } from '../../src/hooks/useCharacteristic';
+import { BeacioError } from '@beacio/core';
 import type { BeacioDevice } from '@beacio/core';
+import { renderSettled } from '../helpers/settle';
+
+// Expanding a service starts the mocked getCharacteristics() and the
+// Read/Write/Notify handlers await mocked hook calls. Click inside an async
+// act() so those promises and the updates they trigger settle before the next
+// assertion, instead of racing waitFor's clock.
+async function clickSettled(element: Element): Promise<void> {
+  await act(async () => {
+    fireEvent.click(element);
+  });
+}
 
 // Smoke suite: one test per major branch (no-device / disconnected / connecting /
 // connected+services / expanded characteristics / read / write / notify / errors /
 // empty & unknown-UUID fallbacks). Exhaustive per-permutation cases were removed
 // deliberately (simplification T1-I1) — this file is a smoke net, not a spec.
 
-jest.mock('../../src/hooks/useDevice');
-jest.mock('../../src/hooks/useCharacteristic');
+vi.mock('../../src/hooks/useDevice');
+vi.mock('../../src/hooks/useCharacteristic');
 
-const mockUseDevice = useDevice as jest.MockedFunction<typeof useDevice>;
-const mockUseCharacteristic = useCharacteristic as jest.MockedFunction<typeof useCharacteristic>;
+const mockUseDevice = useDevice as MockedFunction<typeof useDevice>;
+const mockUseCharacteristic = useCharacteristic as MockedFunction<typeof useCharacteristic>;
 
 describe('ServiceExplorer', () => {
-  const mockConnect = jest.fn().mockResolvedValue(undefined);
-  const mockDisconnect = jest.fn().mockResolvedValue(undefined);
-  const mockRead = jest.fn().mockResolvedValue(undefined);
-  const mockWrite = jest.fn().mockResolvedValue(undefined);
-  const mockStartNotifications = jest.fn().mockResolvedValue(undefined);
-  const mockStopNotifications = jest.fn().mockResolvedValue(undefined);
+  const mockConnect = vi.fn().mockResolvedValue(undefined);
+  const mockDisconnect = vi.fn().mockResolvedValue(undefined);
+  const mockRead = vi.fn().mockResolvedValue(null);
+  const mockWrite = vi.fn().mockResolvedValue(undefined);
+  const mockStartNotifications = vi.fn().mockResolvedValue(undefined);
+  const mockStopNotifications = vi.fn().mockResolvedValue(undefined);
 
   const mockDevice = { id: 'test-device-1', name: 'Test Device' };
 
@@ -44,21 +56,21 @@ describe('ServiceExplorer', () => {
     uuid,
     properties: charProps(propOverrides),
     service: null as unknown,
-    readValue: jest.fn(),
-    writeValue: jest.fn(),
-    writeValueWithoutResponse: jest.fn(),
-    startNotifications: jest.fn(),
-    stopNotifications: jest.fn(),
-    addEventListener: jest.fn(),
-    removeEventListener: jest.fn(),
-    getDescriptor: jest.fn(),
-    getDescriptors: jest.fn()
+    readValue: vi.fn(),
+    writeValue: vi.fn(),
+    writeValueWithoutResponse: vi.fn(),
+    startNotifications: vi.fn(),
+    stopNotifications: vi.fn(),
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+    getDescriptor: vi.fn(),
+    getDescriptors: vi.fn()
   });
 
-  const makeService = (uuid: string, chars: ReturnType<typeof makeChar>[], isPrimary = true) => ({
+  const makeService = (uuid: string, chars: Array<ReturnType<typeof makeChar>>, isPrimary = true) => ({
     uuid,
     isPrimary,
-    getCharacteristics: jest.fn().mockImplementation(async function (this: unknown) {
+    getCharacteristics: vi.fn().mockImplementation(async function (this: unknown) {
       return chars.map(c => ({ ...c, service: this }));
     })
   });
@@ -73,7 +85,7 @@ describe('ServiceExplorer', () => {
     ])
   ];
 
-  const deviceState = (overrides: Record<string, object> = {}) => ({
+  const deviceState = (overrides: Record<string, unknown> = {}) => ({
     device: mockDevice,
     services: [],
     isConnected: false,
@@ -81,30 +93,27 @@ describe('ServiceExplorer', () => {
     connect: mockConnect,
     disconnect: mockDisconnect,
     error: null,
-    forget: jest.fn(),
-    watchAdvertisements: jest.fn(),
-    unwatchAdvertisements: jest.fn(),
+    forget: vi.fn(),
+    watchAdvertisements: vi.fn(),
+    unwatchAdvertisements: vi.fn(),
     isWatchingAdvertisements: false,
     connectionPriority: null,
-    setConnectionPriority: jest.fn(),
+    setConnectionPriority: vi.fn(),
     ...overrides
   }) as unknown as ReturnType<typeof useDevice>;
 
-  const charState = (overrides: Record<string, object> = {}) =>
-    (characteristic: { uuid: string; properties: Record<string, boolean> } | null) => ({
-      characteristic,
+  const charState = (overrides: Partial<ReturnType<typeof useCharacteristic>> = {}): typeof useCharacteristic =>
+    (device = null, serviceUUID = null, characteristicUUID = null) => ({
+      device,
+      serviceUUID,
+      characteristicUUID,
       value: null,
-      properties: characteristic?.properties || null,
       read: mockRead,
       write: mockWrite,
-      writeWithoutResponse: jest.fn().mockResolvedValue(undefined),
-      startNotifications: mockStartNotifications,
-      stopNotifications: mockStopNotifications,
+      writeWithoutResponse: vi.fn().mockResolvedValue(undefined),
       subscribe: mockStartNotifications,
       unsubscribe: mockStopNotifications,
       isNotifying: false,
-      getDescriptor: jest.fn(),
-      getDescriptors: jest.fn().mockResolvedValue([]),
       error: null,
       ...overrides
     });
@@ -113,7 +122,7 @@ describe('ServiceExplorer', () => {
     deviceState({ services: mockServices, isConnected: true, ...overrides });
 
   beforeEach(() => {
-    jest.clearAllMocks();
+    vi.clearAllMocks();
     mockUseDevice.mockReturnValue(deviceState());
     mockUseCharacteristic.mockImplementation(charState());
   });
@@ -125,12 +134,12 @@ describe('ServiceExplorer', () => {
       expect(screen.getByText('No device selected')).toBeInTheDocument();
     });
 
-    it('renders device info and disconnected status', () => {
+    it('renders device info', () => {
       const { container } = render(
         <ServiceExplorer device={mockDevice as unknown as BeacioDevice} className="custom-explorer" />
       );
       expect(screen.getByText('Test Device')).toBeInTheDocument();
-      expect(screen.getByText('disconnected')).toBeInTheDocument();
+      expect(screen.queryByText('disconnected')).toBeNull();
       expect(container.querySelector('.service-explorer.custom-explorer')).toBeInTheDocument();
     });
 
@@ -178,7 +187,7 @@ describe('ServiceExplorer', () => {
     it('lists services when connected and shows discovery message when empty', () => {
       mockUseDevice.mockReturnValue(connectedState());
       const { unmount } = render(<ServiceExplorer device={mockDevice as unknown as BeacioDevice} />);
-      expect(screen.getByText('Found 2 service(s)')).toBeInTheDocument();
+      expect(screen.queryByText(/Found \d+ service/)).toBeNull();
       expect(screen.getByText('Heart Rate')).toBeInTheDocument();
       expect(screen.getByText('Battery Service')).toBeInTheDocument();
       expect(screen.getAllByText('Primary')).toHaveLength(2);
@@ -193,29 +202,47 @@ describe('ServiceExplorer', () => {
       mockUseDevice.mockReturnValue(connectedState());
       render(<ServiceExplorer device={mockDevice as unknown as BeacioDevice} />);
 
-      fireEvent.click(screen.getByLabelText('Expand Heart Rate'));
-      await waitFor(() => {
-        expect(screen.getByText('Heart Rate Measurement')).toBeInTheDocument();
-      });
+      await clickSettled(screen.getByLabelText('Expand Heart Rate'));
+      expect(screen.getByText('Heart Rate Measurement')).toBeInTheDocument();
 
-      fireEvent.click(screen.getByLabelText('Expand Battery Service'));
-      await waitFor(() => {
-        expect(screen.getByText('Battery Level')).toBeInTheDocument();
-      });
+      await clickSettled(screen.getByLabelText('Expand Battery Service'));
+      expect(screen.getByText('Battery Level')).toBeInTheDocument();
 
       fireEvent.click(screen.getByLabelText('Collapse Heart Rate'));
       expect(screen.queryByText('Heart Rate Measurement')).not.toBeInTheDocument();
       expect(screen.getByText('Battery Level')).toBeInTheDocument();
     });
 
+    it('swaps the chevron path on expand, with no inline transform, and conveys the state via aria-expanded', async () => {
+      mockUseDevice.mockReturnValue(connectedState());
+      render(<ServiceExplorer device={mockDevice as unknown as BeacioDevice} />);
+
+      const collapsedToggle = screen.getByLabelText('Expand Heart Rate');
+      expect(collapsedToggle).toHaveAttribute('aria-expanded', 'false');
+      const collapsedSvg = collapsedToggle.querySelector('svg') as SVGSVGElement;
+      expect(collapsedSvg.style.transform).toBe('');
+      expect(collapsedSvg.style.transition).toBe('');
+      expect(collapsedSvg.querySelector('path')).toHaveAttribute('d', 'M8 5v14l11-7z');
+      // Without the opt-in styles.css, the block svg needs an inline-flex wrapper to stay on the name's line.
+      const iconWrapper = collapsedSvg.parentElement as HTMLElement;
+      expect(iconWrapper.style.display).toBe('inline-flex');
+      expect(iconWrapper.style.alignItems).toBe('center');
+
+      await clickSettled(collapsedToggle);
+      const expandedToggle = screen.getByLabelText('Collapse Heart Rate');
+      expect(expandedToggle).toHaveAttribute('aria-expanded', 'true');
+      const expandedSvg = expandedToggle.querySelector('svg') as SVGSVGElement;
+      expect(expandedSvg.style.transform).toBe('');
+      expect(expandedSvg.style.transition).toBe('');
+      expect(expandedSvg.querySelector('path')).toHaveAttribute('d', 'M5 8h14l-7 11z');
+    });
+
     it('expands all services when expandedByDefault is true', async () => {
       mockUseDevice.mockReturnValue(connectedState());
-      render(<ServiceExplorer device={mockDevice as unknown as BeacioDevice} expandedByDefault={true} />);
-      await waitFor(() => {
-        expect(screen.getByText('Heart Rate Measurement')).toBeInTheDocument();
-        expect(screen.getByText('Body Sensor Location')).toBeInTheDocument();
-        expect(screen.getByText('Battery Level')).toBeInTheDocument();
-      });
+      await renderSettled(<ServiceExplorer device={mockDevice as unknown as BeacioDevice} expandedByDefault={true} />);
+      expect(screen.getByText('Heart Rate Measurement')).toBeInTheDocument();
+      expect(screen.getByText('Body Sensor Location')).toBeInTheDocument();
+      expect(screen.getByText('Battery Level')).toBeInTheDocument();
     });
 
     it('falls back to raw UUIDs for unknown services', () => {
@@ -234,14 +261,12 @@ describe('ServiceExplorer', () => {
     });
 
     const expandHeartRate = async () => {
-      fireEvent.click(screen.getByLabelText('Expand Heart Rate'));
-      await waitFor(() => {
-        expect(screen.getByText('Heart Rate Measurement')).toBeInTheDocument();
-      });
+      await clickSettled(screen.getByLabelText('Expand Heart Rate'));
+      expect(screen.getByText('Heart Rate Measurement')).toBeInTheDocument();
     };
 
     it('shows property indicators and reports characteristic selection', async () => {
-      const onSelect = jest.fn();
+      const onSelect = vi.fn();
       render(<ServiceExplorer device={mockDevice as unknown as BeacioDevice} onCharacteristicSelect={onSelect} />);
       await expandHeartRate();
 
@@ -264,13 +289,11 @@ describe('ServiceExplorer', () => {
       render(<ServiceExplorer device={mockDevice as unknown as BeacioDevice} />);
       await expandHeartRate();
 
-      fireEvent.click(screen.getAllByText('Read')[0]);
-      await waitFor(() => expect(mockRead).toHaveBeenCalled());
-      await waitFor(() => {
-        expect(screen.getByText('Value (4 bytes):')).toBeInTheDocument();
-        expect(screen.getByText('Hex: 48 69 21 00')).toBeInTheDocument();
-        expect(screen.getByText('Text: Hi!.')).toBeInTheDocument();
-      });
+      await clickSettled(screen.getAllByText('Read')[0]);
+      expect(mockRead).toHaveBeenCalled();
+      expect(screen.getByText('Value (4 bytes):')).toBeInTheDocument();
+      expect(screen.getByText('Hex: 48 69 21 00')).toBeInTheDocument();
+      expect(screen.getByText('Text: Hi!.')).toBeInTheDocument();
     });
 
     it('writes encoded input and clears the field; empty input is a no-op', async () => {
@@ -278,33 +301,31 @@ describe('ServiceExplorer', () => {
       await expandHeartRate();
 
       // Empty input: write must not fire
-      fireEvent.click(screen.getAllByText('Write')[0]);
-      await waitFor(() => expect(mockWrite).not.toHaveBeenCalled());
+      await clickSettled(screen.getAllByText('Write')[0]);
+      expect(mockWrite).not.toHaveBeenCalled();
 
       const input = screen.getByPlaceholderText('Enter value to write') as HTMLInputElement;
       fireEvent.change(input, { target: { value: 'Hello' } });
-      fireEvent.click(screen.getAllByText('Write')[0]);
+      await clickSettled(screen.getAllByText('Write')[0]);
 
-      await waitFor(() => {
-        expect(mockWrite).toHaveBeenCalled();
-        expect(mockWrite.mock.calls[0][0].length).toBe(5); // 'Hello' = 5 bytes
-        expect(input.value).toBe('');
-      });
+      expect(mockWrite).toHaveBeenCalled();
+      expect(mockWrite.mock.calls[0][0].length).toBe(5); // 'Hello' = 5 bytes
+      expect(input.value).toBe('');
     });
 
     it('starts notifications from the notify button', async () => {
       render(<ServiceExplorer device={mockDevice as unknown as BeacioDevice} />);
       await expandHeartRate();
-      fireEvent.click(screen.getByText('Start Notify'));
-      await waitFor(() => expect(mockStartNotifications).toHaveBeenCalled());
+      await clickSettled(screen.getByText('Start Notify'));
+      expect(mockStartNotifications).toHaveBeenCalled();
     });
 
     it('stops notifications when already notifying', async () => {
       mockUseCharacteristic.mockImplementation(charState({ isNotifying: true }));
       render(<ServiceExplorer device={mockDevice as unknown as BeacioDevice} />);
       await expandHeartRate();
-      fireEvent.click(screen.getByText('Stop Notify'));
-      await waitFor(() => expect(mockStopNotifications).toHaveBeenCalled());
+      await clickSettled(screen.getByText('Stop Notify'));
+      expect(mockStopNotifications).toHaveBeenCalled();
     });
   });
 
@@ -312,20 +333,20 @@ describe('ServiceExplorer', () => {
     it('renders the device error as an alert', () => {
       mockUseDevice.mockReturnValue(deviceState({ error: new Error('Connection failed') }));
       render(<ServiceExplorer device={mockDevice as unknown as BeacioDevice} />);
-      expect(screen.getByRole('alert')).toHaveTextContent('Connection failed');
+      const alert = screen.getByRole('alert');
+      expect(alert).toHaveTextContent('Connection failed');
+      expect(alert.querySelector('svg')).toBeNull();
     });
 
     it('renders characteristic errors as alerts', async () => {
       mockUseDevice.mockReturnValue(connectedState());
-      mockUseCharacteristic.mockImplementation(charState({ error: new Error('Read failed') }));
+      mockUseCharacteristic.mockImplementation(charState({ error: BeacioError.from(new Error('Read failed')) }));
       render(<ServiceExplorer device={mockDevice as unknown as BeacioDevice} />);
-      fireEvent.click(screen.getByLabelText('Expand Heart Rate'));
-      await waitFor(() => {
-        const errorAlert = screen
-          .getAllByRole('alert')
-          .find(alert => alert.textContent?.includes('Read failed'));
-        expect(errorAlert).toBeInTheDocument();
-      });
+      await clickSettled(screen.getByLabelText('Expand Heart Rate'));
+      const errorAlert = screen
+        .getAllByRole('alert')
+        .find(alert => alert.textContent?.includes('Read failed'));
+      expect(errorAlert).toBeInTheDocument();
     });
   });
 });

@@ -1,44 +1,41 @@
-import * as fs from 'node:fs';
-import * as path from 'node:path';
-import { ToolInputError, type ToolDefinition } from '../_common.js';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { ToolInputError } from '../_common.js';
+import type { ToolDefinition } from '../_common.js';
 
-export const BEST_PRACTICES_TOPICS = [
-  'structure',
-  'uuid-names',
-  'connect-before-ops',
-  'error-handling',
-  'cleanup',
-  'user-gesture',
-  'profiles',
-  'testing',
-] as const;
-type BestPracticesTopic = (typeof BEST_PRACTICES_TOPICS)[number];
+function slug(heading: string) {
+  return heading.trim().toLowerCase().replaceAll(/\s+/g, '-');
+}
 
 interface BestPracticesInput {
-  topic?: BestPracticesTopic;
+  topic?: string;
 }
 
 interface BestPracticesOutput {
   content: string;
-  topics_available: readonly string[];
+  topics_available: ReadonlyArray<string>;
   source_file: string;
 }
 
-function parseSections(content: string): Map<string, string> {
+export function parseSections(content: string): Map<string, string> {
   const sections = new Map<string, string>();
   const lines = content.split('\n');
   let currentHeading = '';
-  let currentContent: string[] = [];
-  const preamble: string[] = [];
+  let currentContent: Array<string> = [];
+  const preamble: Array<string> = [];
 
+  let fence = '';
   for (const line of lines) {
-    if (line.startsWith('## ') && !line.startsWith('### ')) {
+    const marker = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1];
+    if (marker && !fence) {fence = marker;}
+    else if (marker?.startsWith(fence) && line.trim() === marker) {fence = '';}
+    if (!fence && line.startsWith('## ')) {
       if (currentHeading) {
         sections.set(currentHeading, currentContent.join('\n').trim());
       } else {
         sections.set('_preamble', preamble.join('\n').trim());
       }
-      currentHeading = line.slice(3).trim().toLowerCase().replace(/\s+/g, '-');
+      currentHeading = slug(line.slice(3));
       currentContent = [];
     } else if (currentHeading) {
       currentContent.push(line);
@@ -58,28 +55,23 @@ function parseSections(content: string): Map<string, string> {
 
 export function runBestPractices(input: BestPracticesInput): BestPracticesOutput {
   const cwd = process.cwd();
-  const agentsPath = path.join(cwd, 'AGENTS.md');
+  const agentsPath = join(cwd, 'AGENTS.md');
 
-  if (!fs.existsSync(agentsPath)) {
-    throw new ToolInputError(
-      `No AGENTS.md found at ${agentsPath}. Run this tool from a Beacio monorepo or project directory.`,
+  if (!existsSync(agentsPath)) {
+    throw new ToolInputError('project_error',
+      `No AGENTS.md found. Run this tool from a Beacio monorepo or project directory.`,
     );
   }
 
-  const raw = fs.readFileSync(agentsPath, 'utf-8');
+  const raw = readFileSync(agentsPath, 'utf8');
   const sections = parseSections(raw);
   const knownTopics = Array.from(sections.keys()).filter((k) => k !== '_preamble');
 
   if (input.topic) {
-    // defense-in-depth: Zod validates at registration, this guards direct calls
-    if (!BEST_PRACTICES_TOPICS.includes(input.topic)) {
-      throw new ToolInputError(
-        `topic must be one of ${BEST_PRACTICES_TOPICS.join(', ')}; got ${String(input.topic)}`,
-      );
-    }
-    const sectionContent = sections.get(input.topic);
+    const key = slug(input.topic);
+    const sectionContent = knownTopics.includes(key) ? sections.get(key) : undefined;
     return {
-      content: sectionContent || `No section found for topic "${input.topic}"`,
+      content: sectionContent ?? 'Choose a heading from topics_available or omit topic for the full file.',
       topics_available: knownTopics,
       source_file: agentsPath,
     };
@@ -96,6 +88,6 @@ export const bestPracticesTool: ToolDefinition<BestPracticesInput, BestPractices
   name: 'beacio_dev_best_practices',
   title: 'Beacio development best practices',
   description:
-    'Read the AGENTS.md best-practices guide from the current Beacio project. Optionally filter by topic section.',
+    'Read AGENTS.md in the current project. Omit topic to see topics_available, then choose a section to read.',
   run: runBestPractices,
 };

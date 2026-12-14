@@ -1,13 +1,13 @@
 /**
- * Soften the 14-day banner dismissal and keep a persistent recovery
+ * REQ-PRD-08: soften the 14-day banner dismissal and keep a persistent recovery
  * path for interested-but-not-ready users.
  *
  * The pre-fix funnel had ONE suppression primitive (install-state.dismiss(days),
  * default 14) wired identically to every dismiss gesture — the sheet "Not now",
  * the backdrop click, and the bar close — so a single tap silenced ALL onboarding
  * guidance for two weeks, and showInstallBanner had NO way to re-open the flow
- * inside that window. For a considered hardware purchase that converts a warm
- * lead to a churned one.
+ * inside that window. For a considered-purchase device, that silence loses a
+ * returning visitor.
  *
  * This pins, so they cannot silently regress:
  *  - AC1: dismissal distinguishes a SHORT "Not now" suppression from a LONG,
@@ -20,11 +20,10 @@
  *    unchanged.
  *
  * jsdom; mirrors banner.test.ts / install-state.test.ts import style
- * (`@jest/globals`). Run via
- *   npx jest --config packages/detect/jest.config.js --rootDir packages/detect
+ * (`vitest`). Run via
+ *   npm test -w packages/core -- detect/dismissal-recovery
  */
-import { afterEach, beforeEach, describe, expect, it } from '@jest/globals';
-
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { removeInstallBanner, showInstallBanner } from '../../src/detect/banner';
 import {
   dismiss,
@@ -49,8 +48,8 @@ function clearBeacioStorage(): void {
 /** The currently-stored suppression window in days (NaN when none is set). */
 function dismissWindowDays(): number {
   const raw = localStorage.getItem(DISMISS_KEY);
-  if (!raw) return NaN;
-  return (parseInt(raw, 10) - Date.now()) / 86400000;
+  if (!raw) {return Number.NaN;}
+  return (Number.parseInt(raw, 10) - Date.now()) / 86_400_000;
 }
 
 /**
@@ -60,10 +59,10 @@ function dismissWindowDays(): number {
  * #bc-dont-show. jsdom implements rAF on the real timer queue.
  */
 function flushRaf(): Promise<void> {
-  return new Promise((resolve) => requestAnimationFrame(() => resolve()));
+  return new Promise((resolve) => { requestAnimationFrame(() => resolve()); });
 }
 
-describe('Soft/hard dismissal split + force-show recovery', () => {
+describe('REQ-PRD-08 soft/hard dismissal split + force-show recovery', () => {
   beforeEach(() => {
     clearBeacioStorage();
     document.body.innerHTML = '';
@@ -106,7 +105,7 @@ describe('Soft/hard dismissal split + force-show recovery', () => {
 
   it('AC1: "Not now" (#bc-dismiss) sets a SHORT window; "Don\'t show again" sets a LONG window', async () => {
     // "Not now" — the soft dismissal.
-    showInstallBanner({ mode: 'sheet', operatorName: 'Example & Co' });
+    showInstallBanner({ mode: 'sheet', operatorName: 'Acme Audio' });
     await flushRaf();
     const sheet = document.getElementById('beacio-banner')!;
     sheet.querySelector<HTMLElement>('#bc-dismiss')!.click();
@@ -119,7 +118,7 @@ describe('Soft/hard dismissal split + force-show recovery', () => {
     clearBeacioStorage();
 
     // "Don't show again" — the explicit hard dismissal, a DISTINCT control.
-    showInstallBanner({ mode: 'sheet', operatorName: 'Example & Co' });
+    showInstallBanner({ mode: 'sheet', operatorName: 'Acme Audio' });
     await flushRaf();
     const sheet2 = document.getElementById('beacio-banner')!;
     const hardCtl = sheet2.querySelector<HTMLElement>('#bc-dont-show');
@@ -134,18 +133,18 @@ describe('Soft/hard dismissal split + force-show recovery', () => {
 
   it('AC2/AC3: showInstallBanner({ forceShow: true }) renders even while dismissed; the default call is suppressed', () => {
     // Seed a still-active suppression window (as if the user tapped "Not now").
-    localStorage.setItem(DISMISS_KEY, String(Date.now() + 14 * 86400000));
+    localStorage.setItem(DISMISS_KEY, String(Date.now() + 14 * 86_400_000));
     expect(isDismissed()).toBe(true);
 
     // The passive on-load banner still honours the cooldown (not nagging).
-    const passive = showInstallBanner({ mode: 'sheet', operatorName: 'Example & Co' });
+    const passive = showInstallBanner({ mode: 'sheet', operatorName: 'Acme Audio' });
     expect(passive).toBeNull();
     expect(document.getElementById('beacio-banner')).toBeNull();
 
     // The Connect-gesture recovery path bypasses the cooldown.
     const forced = showInstallBanner({
       mode: 'sheet',
-      operatorName: 'Example & Co',
+      operatorName: 'Acme Audio',
       forceShow: true,
     });
     expect(forced).not.toBeNull();
@@ -164,15 +163,15 @@ describe('Soft/hard dismissal split + force-show recovery', () => {
 //
 // install-state.ts is, by its own contract (its module header + index.ts), the
 // zero-DOM headless onboarding surface re-exported from the package root so a
-// vanilla-JS partner (a vanilla JS + jQuery app cannot use the React wizard)
+// vanilla-JS integrator (vanilla JS + jQuery, which cannot use the React wizard)
 // draws its OWN "Enable Bluetooth in Safari" card and drives it with these
-// primitives. The whole point of this change is the soft/hard split, but the barrel
-// re-exported ONLY the long `dismiss`/`isDismissed` — a partner could fire the
+// primitives. REQ-PRD-08's whole point is the soft/hard split, but the barrel
+// re-exported ONLY the long `dismiss`/`isDismissed` — an integrator could fire the
 // 14-day hammer or hand-write the internal localStorage key, but could NOT call
 // the soft "Not now" (dismissShort) or read the documented window lengths. This
 // pins the soft primitive + both default constants onto the public root so the
 // headless surface is symmetric and cannot silently regress to long-only.
-describe('The soft-dismissal primitive is part of the public headless API', () => {
+describe('REQ-PRD-08 AC1/AC5: the soft-dismissal primitive is part of the public headless API', () => {
   it('re-exports dismissShort + the window-length constants from the package root (not just src/install-state)', async () => {
     // Import from the BARREL (../src/index), not ../src/install-state, so this is
     // RED until index.ts re-exports the soft-dismissal surface.
@@ -185,14 +184,14 @@ describe('The soft-dismissal primitive is part of the public headless API', () =
     expect(root.DEFAULT_DISMISS_DAYS).toBeGreaterThan(root.SHORT_DISMISS_DAYS);
   });
 
-  it('the root dismissShort writes the SAME short window a partner card needs (zero-DOM)', async () => {
+  it('the root dismissShort writes the SAME short window an integrator card needs (zero-DOM)', async () => {
     const root = await import('../../src/detect/index');
     root.dismissShort();
     const days = dismissWindowDays();
     expect(days).toBeLessThanOrEqual(1);
     expect(days).toBeGreaterThan(0);
     expect(root.isDismissed()).toBe(true);
-    // The headless bookkeeping draws no beacio chrome — a partner owns the UI.
+    // The headless bookkeeping draws no beacio chrome — an integrator owns the UI.
     expect(document.getElementById('beacio-banner')).toBeNull();
     expect(document.body.children.length).toBe(0);
   });

@@ -1,5 +1,5 @@
 import { useState, useCallback, useEffect, useRef } from 'react';
-import { BeacioError } from '@beacio/core';
+import { BeacioError, isAbortError } from '@beacio/core';
 import type { BeacioDevice } from '@beacio/core';
 import type { ConnectionOptions, ConnectionPriority, ConnectionState, UseDeviceReturn } from '../types';
 
@@ -59,15 +59,22 @@ export function useDevice(
   const [connectionState, setConnectionState] = useState<ConnectionState>(() => (
     device?.connected ? 'connected' : 'disconnected'
   ));
-  const [services, setServices] = useState<BluetoothRemoteGATTService[]>([]);
+  const [services, setServices] = useState<Array<BluetoothRemoteGATTService>>([]);
   const [error, setError] = useState<BeacioError | null>(null);
   const [autoReconnect, setAutoReconnectState] = useState(options?.autoReconnect ?? false);
   const [reconnectAttempt, setReconnectAttempt] = useState(0);
   const [isWatchingAdvertisements, setIsWatchingAdvertisements] = useState(false);
   const [connectionPriority, setConnectionPriorityState] = useState<ConnectionPriority | null>(null);
 
-  const reconnectTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const reconnectTimeoutRef = useRef<{
+    timer: ReturnType<typeof setTimeout>;
+    onTimeout: () => void;
+  } | null>(null);
   const reconnectCancelledRef = useRef(false);
+  // The hook's link epoch. disconnect(), a device change and unmount end it (+1). A connect()
+  // that settles after the epoch it began in has ended sets no state on an AbortError and no error
+  // from its service discovery.
+  const linkEpochRef = useRef(0);
   const optionsRef = useRef(options);
   const connectionStateRef = useRef(connectionState);
 
@@ -86,7 +93,7 @@ export function useDevice(
 
   const clearReconnectTimer = useCallback(() => {
     if (reconnectTimeoutRef.current) {
-      clearTimeout(reconnectTimeoutRef.current);
+      clearTimeout(reconnectTimeoutRef.current.timer);
       reconnectTimeoutRef.current = null;
     }
   }, []);
@@ -96,7 +103,7 @@ export function useDevice(
     setServices(discoveredServices);
   }, []);
 
-  const scheduleReconnect = useCallback((attempt: number) => {
+  const scheduleReconnect = useCallback(function scheduleReconnect(attempt: number) {
     if (!device || !autoReconnect || reconnectCancelledRef.current) {
       return;
     }
@@ -114,8 +121,8 @@ export function useDevice(
     setReconnectAttempt(attempt);
 
     clearReconnectTimer();
-    reconnectTimeoutRef.current = setTimeout(async () => {
-      if (reconnectCancelledRef.current) return;
+    const onTimeout = () => { void (async () => {
+      if (reconnectCancelledRef.current) {return;}
       try {
         await device.connect();
         if (!device.connected && connectionStateRef.current !== 'connected') {
@@ -128,6 +135,14 @@ export function useDevice(
         loadServices(device).catch(() => {});
         optionsRef.current?.onReconnectSuccess?.(attempt);
       } catch (reconnectError) {
+        // An AbortError is a cancelled attempt (device.disconnect() during it): no error,
+        // no onReconnectFailure, no retry. The count goes back to 0 only while
+        // reconnectTimeoutRef still holds this timer (no later schedule replaced it, no clear
+        // removed it).
+        if (isAbortError(reconnectError)) {
+          if (reconnectTimeoutRef.current?.onTimeout === onTimeout) {setReconnectAttempt(0);}
+          return;
+        }
         const reconnectFailure = BeacioError.from(reconnectError);
         const willRetry = attempt < maxAttempts;
         setError(reconnectFailure);
@@ -136,7 +151,9 @@ export function useDevice(
           scheduleReconnect(attempt + 1);
         }
       }
-    }, delayMs);
+    })(); };
+    const timer = setTimeout(onTimeout, delayMs);
+    reconnectTimeoutRef.current = { timer, onTimeout };
   }, [autoReconnect, clearReconnectTimer, device, loadServices]);
 
   const connect = useCallback(async () => {
@@ -145,6 +162,7 @@ export function useDevice(
       return;
     }
 
+    const epoch = linkEpochRef.current;
     reconnectCancelledRef.current = false;
     clearReconnectTimer();
 
@@ -158,17 +176,25 @@ export function useDevice(
       try {
         await loadServices(device);
       } catch (serviceError) {
-        setError(BeacioError.from(serviceError));
+        // Not once the epoch ended: after a disconnect() or a device change the link is gone, so
+        // discovery fails.
+        if (epoch === linkEpochRef.current) {setError(BeacioError.from(serviceError));}
       }
-    } catch (err) {
-      setError(BeacioError.from(err));
+    } catch (error_) {
+      // An AbortError is a cancelled connect (device.disconnect() during it), not an error.
+      if (isAbortError(error_)) {
+        if (epoch === linkEpochRef.current) {setConnectionState(device.connected ? 'connected' : 'disconnected');}
+        return;
+      }
+      setError(BeacioError.from(error_));
       setConnectionState('disconnected');
     }
   }, [clearReconnectTimer, device, loadServices]);
 
   const disconnect = useCallback(() => {
-    if (!device) return;
+    if (!device) {return;}
 
+    linkEpochRef.current += 1;
     reconnectCancelledRef.current = true;
     clearReconnectTimer();
     setReconnectAttempt(0);
@@ -177,8 +203,8 @@ export function useDevice(
       setError(null);
       setConnectionState('disconnecting');
       device.disconnect();
-    } catch (err) {
-      setError(BeacioError.from(err));
+    } catch (error_) {
+      setError(BeacioError.from(error_));
     } finally {
       setConnectionState('disconnected');
     }
@@ -203,8 +229,8 @@ export function useDevice(
       setError(null);
       await device.watchAdvertisements();
       setIsWatchingAdvertisements(true);
-    } catch (err) {
-      const watchError = BeacioError.from(err);
+    } catch (error_) {
+      const watchError = BeacioError.from(error_);
       setError(watchError);
       throw watchError;
     }
@@ -228,8 +254,8 @@ export function useDevice(
       setError(null);
       await device.unwatchAdvertisements();
       setIsWatchingAdvertisements(false);
-    } catch (err) {
-      const unwatchError = BeacioError.from(err);
+    } catch (error_) {
+      const unwatchError = BeacioError.from(error_);
       setError(unwatchError);
       throw unwatchError;
     }
@@ -253,18 +279,18 @@ export function useDevice(
       await device.forget();
       setIsWatchingAdvertisements(false);
       setConnectionPriorityState(null);
-    } catch (err) {
-      const forgetError = BeacioError.from(err);
+    } catch (error_) {
+      const forgetError = BeacioError.from(error_);
       setError(forgetError);
       throw forgetError;
     }
   }, [device]);
 
   const setConnectionPriority = useCallback(async (priority: ConnectionPriority) => {
-    const gatt = device?.raw.gatt as (BluetoothRemoteGATTServer & {
+    const gatt = device?.raw.gatt;
+    const requestConnectionPriority = (gatt as (BluetoothRemoteGATTServer & {
       requestConnectionPriority?: (priority: ConnectionPriority) => Promise<void>;
-    }) | undefined;
-    const requestConnectionPriority = gatt?.requestConnectionPriority;
+    }) | undefined)?.requestConnectionPriority;
     if (!device || !gatt || typeof requestConnectionPriority !== 'function') {
       const unsupportedError = new BeacioError('GATT_OPERATION_FAILED', 'Connection priority is not supported on this device');
       setError(unsupportedError);
@@ -275,8 +301,8 @@ export function useDevice(
       setError(null);
       await requestConnectionPriority.call(gatt, priority);
       setConnectionPriorityState(priority);
-    } catch (err) {
-      const priorityError = BeacioError.from(err);
+    } catch (error_) {
+      const priorityError = BeacioError.from(error_);
       setError(priorityError);
       throw priorityError;
     }
@@ -334,8 +360,9 @@ export function useDevice(
     };
   }, [autoReconnect, clearReconnectTimer, device, loadServices, scheduleReconnect]);
 
-  // Cleanup on unmount
+  // Cleanup on unmount and on a device change
   useEffect(() => () => {
+    linkEpochRef.current += 1;
     reconnectCancelledRef.current = true;
     clearReconnectTimer();
     device?.disconnect();

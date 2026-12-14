@@ -1,29 +1,30 @@
 # Blink an LED
 
-[Open the demo](https://wklm.github.io/beacio-sdk/) on an iPhone with [beacio](https://beacio.com),
+[Open the demo](https://wklm.github.io/beacio-sdk/?v=2.2.4) on an iPhone with [beacio](https://beacio.com),
 the Safari extension that brings Web Bluetooth to iOS.
 
-One page, two ways to blink a Bluetooth LED:
+**Returning to the demo?** Close older tabs and check this site’s background settings in beacio for any previous program. Older versions could stop a different background connection. Open the link above and look for **Use one tab** under **Good to know** before starting.
+
+Choose how to blink the LED.
 
 - **Foreground only.** The page sends each on and off itself. Safari slows it, then pauses it, when the page is hidden.
 - **Background continuity.** The page hands beacio a tiny program, and beacio keeps blinking while the page is hidden or the phone is locked.
 
+**Use the emulator below or a verified, noncritical LED.** A device advertising `FFF0` might speak a different protocol. Confirm that `FFF1` accepts `01` for on and `00` for off before allowing writes.
+
 ## Step by step
 
 1. **Open the beacio app and leave it running.** You see the beacio app. Come back to Safari.
-2. **Tap Connect and choose your LED** (or **EmulatedPeripheral**). You see the lamp on the page say Connected, On or Off.
-3. **Pick who keeps it blinking:** Foreground only or Background continuity. You see your choice ticked.
-4. **Tap Start blinking.** You see the LED and the lamp blink.
-5. **Leave Safari or lock the phone.** Watch the LED. Foreground only: it slows, then stops. Background continuity:
-   it keeps blinking every 2 s.
+2. **Tap Connect and choose your LED** (or **EmulatedPeripheral**). The page listens and reads without sending commands.
+3. **Choose Foreground only or Background continuity.** Use a dedicated origin in one tab. Background continuity can keep writing for hours after you close Safari.
+4. **Tap Start blinking** to approve the selected mode for this LED. In background mode, wait for the page to show step 5 before leaving. You can tap Stop while the request is pending.
+5. **Leave Safari or lock the phone.** Watch the LED. The foreground timer slows and can pause. Background continuity aims to change the LED every two seconds.
 6. **Come back to the page.** You see the lamp catch up. Coming back does not stop a background program.
-7. **Tap Stop.** You see the LED turn off if the page is connected. **Leaving the page does not stop a background
-   program**: it keeps running, even for hours, until you tap Stop. If you leave one running, the page shows
-   "A blink program from your last visit is still running" with a Stop button the next time you open it.
-   That Stop ends the program, but the page is not connected yet, so it cannot send off. The page says
-   "Stopped. The LED keeps its last state." Connect, then Start blinking and Stop, to turn the LED off.
+7. **Tap Stop.** This ends the timer or checks and removes the registered program. The page sends off only on the original connection.
 
-The page highlights the step you are on.
+**Reopened the page?** The banner offers Stop for the saved program. If a status check is still pending, Start checks local storage and offers Stop first. In Safari, use Page Menu → beacio → Enable Web Bluetooth if asked, then retry Stop. Stopping a saved program leaves the LED in its last state. To switch it off, connect to that LED, choose Foreground only, tap Start blinking and then Stop.
+
+**Can't confirm Stop?** Foreground Stop ends this page’s timer and can switch the LED off. An unverified background connection can keep writing. Retry Stop for a saved program or check this site's background settings in beacio. Use those settings if you changed tabs, used another app here, cleared site data or started a program in a version of this demo that did not save its registration.
 
 ## Who does what
 
@@ -34,7 +35,7 @@ it hands the beacio app one small program, and the app keeps it going.
 
 ## Why the page alone stops
 
-![Timeline: when the page is hidden, its own timer slows down and then pauses, while the beacio program keeps the same rhythm, 2 seconds on and 2 seconds off.](timeline.svg)
+![Timeline: while the page is visible, the page and the beacio program blink alike, 2 seconds on and 2 seconds off. When the page is hidden, its own timer slows down and then pauses, while the beacio program keeps the same rhythm.](timeline.svg)
 
 A sketch, not a measurement: how soon Safari slows and pauses a hidden page varies.
 
@@ -42,56 +43,53 @@ A sketch, not a measurement: how soon Safari slows and pauses a hidden page vari
 
 - **2 s on, 2 s off.** 2000 ms is the time between commands and beacio's current minimum, not an iOS limit.
   A faster program is rejected, not slowed down.
-- **Coming back doesn't stop it.** Only Stop does: it unregisters the program, then the page sends off if it is connected.
+- **Leaving Safari does not unregister a program.** Keep access to the site and to beacio’s background settings until you verify Stop.
 - **Best effort.** If iOS ends the beacio app or the Bluetooth link drops, blinks can be late or missed.
 - **Twice is fine.** While beacio runs, a notified value can arrive twice. The lamp shows the value,
   not a count, so it stays right.
 
-## LED example
+## How the code works
 
-This is standard [Web Bluetooth](https://developer.mozilla.org/docs/Web/API/Web_Bluetooth_API), written like
-[Chrome's samples](https://github.com/GoogleChrome/samples/tree/gh-pages/web-bluetooth), so the same code runs
-in Chrome on a desktop. beacio brings `navigator.bluetooth` to Safari on iPhone. The only beacio-specific line is
-`backgroundSync.requestBackgroundConnection`, which keeps the LED blinking with the phone locked.
+[`index.html`](index.html) loads [`app.js`](app.js) and [`blink.js`](blink.js) directly. No build or library is required. Standard Web Bluetooth handles the chooser, GATT, reads, notifications and foreground writes. The beacio Safari extension provides `navigator.bluetooth` on iPhone and iPad. Background continuity also needs the companion app and a [website pass](https://beacio.com/docs#registered-websites).
 
-```js
-// Your device
-const SERVICE = '0000fff0-0000-1000-8000-00805f9b34fb';
-const CHARACTERISTIC = '0000fff1-0000-1000-8000-00805f9b34fb'; // the one you write commands to
-const ON = Uint8Array.of(0x01);
-const OFF = Uint8Array.of(0x00);
+- `connect()` calls `navigator.bluetooth.requestDevice()` directly from the tap. It attaches the listener before `startNotifications()`, handles an immediate value, and discards stale reads, listeners and timers on disconnect. Reconnecting gets fresh GATT objects.
+- `startForegroundBlinking()` writes alternating commands every two seconds, skipping a tick when another operation is pending. Stop clears the timer and waits for that operation.
+- `startBackgroundBlinking()` checks `window.beacioIOS.backgroundSync.getRegistrations()` before calling `requestBackgroundConnection({ deviceId, program })`. It refuses to replace an existing connection. The companion runs the same two frames with a uniform 2000 ms timer.
+- The demo saves the purpose, device ID, registration ID and creation time in this browser’s local storage for this app path. If your browser blocks storage, use Foreground only and check beacio’s background settings first. A failed save after registration triggers a fresh check before rollback. Stop stays available if removal is uncertain.
 
-// Connect. Call this from a tap: Safari opens the chooser only from a user gesture.
-const device = await navigator.bluetooth.requestDevice({ filters: [{ services: [SERVICE] }] });
-const server = await device.gatt.connect();
-const service = await server.getPrimaryService(SERVICE);
-const characteristic = await service.getCharacteristic(CHARACTERISTIC);
+The 2.2.4 CLI can report `unsupported_role` for `beacio check --intent background` or `--intent programs` here. Its static check misses the `background()` helper. Check `canProgram()` on the connected device and use the [steps above](#step-by-step) to verify the program and Stop.
 
-// Switch it from the page. blink.js does this every 500 ms, one write at a time.
-await characteristic.writeValue(ON);
-await characteristic.writeValue(OFF);
+### How Stop identifies a program
 
-// Or let beacio blink it, 2 s on and 2 s off, even with the phone locked.
-const program = await navigator.bluetooth.backgroundSync.requestBackgroundConnection({
-  deviceId: device.id,
-  program: {
-    deviceId: device.id,
-    characteristicId: characteristic.id, // beacio's id for this characteristic
-    activeWhen: 'always',
-    cycle: { frames: [Array.from(ON), Array.from(OFF)], timer: { cadence: 'uniform', everyMs: 2000 } },
-  },
-});
+`getRegistrations()` omits device and program details. A connection can keep its ID when switching devices. Even the creation time can repeat. The demo checks the local record, type, ID, whole milliseconds and absence of a rule before removing a registration by ID. It verifies removal before clearing the matching local record. Listing and removal are separate calls. Other apps can change the connection in between, so keep to one app and tab on a dedicated origin.
 
-// Stop. Leaving the page does not stop a program: unregister it, then switch the LED off.
-await program.unregister();
-await characteristic.writeValue(OFF);
+```mermaid
+flowchart TD
+    connect[Connect and listen] --> choose[Choose a mode and approve Start]
+    choose --> local{Saved program here?}
+    local -->|Yes| saved
+    local -->|No, foreground| timer[Page timer]
+    timer -->|Stop| wait[Clear timer and await pending write]
+    wait --> off{Original approved connection still live?}
+    local -->|No, background| inspect{Existing connection?}
+    inspect -->|Yes or unclear| settings[Review background settings in beacio]
+    inspect -->|Stop before request| cancelled[Cancel without writing]
+    inspect -->|No| register[Request program and save local record]
+    register -->|Stop or failed save| check{Fresh listing matches?}
+    register -->|Reload| saved[Check saved record and offer Stop]
+    saved -->|Another tab removed both record and registration| keep
+    saved -->|Stop| check
+    check -->|Changed or uncertain| settings
+    check -->|Already absent| keep[Leave LED in last state]
+    check -->|Yes| remove[Unregister and list again]
+    remove -->|Unconfirmed| retry[Retry Stop or review in beacio]
+    retry -->|Stop| check
+    remove -->|Confirmed| off
+    off -->|Yes| write[Send off]
+    off -->|No| keep
 ```
 
-All of it is in [`blink.js`](blink.js), about 60 lines. It also listens to the LED's notifications, so the page
-shows what the LED reports. [`app.js`](app.js) only draws the page: the lamp, the steps, the banner and the buttons.
-There is no build step and no library: [`index.html`](index.html) loads `app.js`, which imports `blink.js`.
-
-To host the page yourself, serve this folder over HTTPS with a certificate the iPhone trusts.
+To host the page yourself, serve this folder over HTTPS with a certificate the iPhone trusts. Background continuity needs a website pass: a page another website embeds, an IP address and `localhost` cannot use it (see https://beacio.com/docs#registered-websites).
 On a computer, `python3 -m http.server` and `http://localhost:8000` in desktop Chrome
 runs foreground mode, since Chrome has Web Bluetooth built in.
 
@@ -130,6 +128,4 @@ npx playwright install chromium
 npx playwright test
 ```
 
-One smoke test runs the page against a stub of `navigator.bluetooth` and checks that the steps,
-the pictures and the leftover-program banner render, that the SVG files here match the ones on
-the page, and that Pages publishes every file the page loads. It does not prove radio behaviour or iOS background timing.
+Playwright runs the page against simulated Web Bluetooth and background registrations. The tests cover the steps, pictures, deployment files, immediate notifications, disconnects, pending Stop, reload, conflicting registrations and failed removal. Verify radio behavior and background timing separately on an iPhone.

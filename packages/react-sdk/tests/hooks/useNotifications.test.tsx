@@ -1,8 +1,9 @@
 import React from 'react';
-import { renderHook, act, waitFor } from '@testing-library/react';
+import { renderHook, act } from '@testing-library/react';
 import { BeacioProvider } from '../../src/core/BeacioProvider';
 import { useNotifications } from '../../src/hooks/useNotifications';
 import type { BeacioDevice } from '@beacio/core';
+import { renderHookSettled } from '../helpers/settle';
 
 /**
  * Factory for creating mock BeacioDevice objects.
@@ -15,14 +16,14 @@ function createMockDevice(overrides: Record<string, unknown> = {}) {
     name: 'Test Device',
     raw: { gatt: { connected: true } },
     connected: true,
-    connect: jest.fn().mockResolvedValue(undefined),
-    disconnect: jest.fn(),
-    getPrimaryServices: jest.fn().mockResolvedValue([]),
-    watchAdvertisements: jest.fn().mockResolvedValue(undefined),
-    forget: jest.fn().mockResolvedValue(undefined),
-    on: jest.fn().mockReturnValue(jest.fn()),
-    off: jest.fn(),
-    subscribeAsync: jest.fn().mockResolvedValue(jest.fn()),
+    connect: vi.fn().mockResolvedValue(undefined),
+    disconnect: vi.fn(),
+    getPrimaryServices: vi.fn().mockResolvedValue([]),
+    watchAdvertisements: vi.fn().mockResolvedValue(undefined),
+    forget: vi.fn().mockResolvedValue(undefined),
+    on: vi.fn().mockReturnValue(vi.fn()),
+    off: vi.fn(),
+    subscribeAsync: vi.fn().mockResolvedValue(vi.fn()),
     ...overrides,
   };
 }
@@ -38,13 +39,13 @@ describe('useNotifications Hook', () => {
   let mockDevice: ReturnType<typeof createMockDevice>;
 
   beforeEach(() => {
-    jest.clearAllMocks();
+    vi.clearAllMocks();
     mockDevice = createMockDevice();
   });
 
   describe('Initialization', () => {
-    it('should initialize with default values', () => {
-      const { result } = renderHook(
+    it('should initialize with default values', async () => {
+      const { result } = await renderHookSettled(
         () => useNotifications(null, SERVICE, CHARACTERISTIC),
         { wrapper }
       );
@@ -55,8 +56,8 @@ describe('useNotifications Hook', () => {
       expect(result.current.error).toBeNull();
     });
 
-    it('should accept a device', () => {
-      const { result } = renderHook(
+    it('should accept a device', async () => {
+      const { result } = await renderHookSettled(
         () => useNotifications(mockDevice as unknown as BeacioDevice, SERVICE, CHARACTERISTIC),
         { wrapper }
       );
@@ -67,7 +68,7 @@ describe('useNotifications Hook', () => {
 
   describe('Subscription management', () => {
     it('should subscribe to notifications', async () => {
-      const unsubFn = jest.fn();
+      const unsubFn = vi.fn();
       mockDevice.subscribeAsync.mockReturnValue(unsubFn);
 
       const { result } = renderHook(
@@ -89,7 +90,7 @@ describe('useNotifications Hook', () => {
     });
 
     it('should unsubscribe from notifications', async () => {
-      const unsubFn = jest.fn();
+      const unsubFn = vi.fn();
       mockDevice.subscribeAsync.mockReturnValue(unsubFn);
 
       const { result } = renderHook(
@@ -165,17 +166,17 @@ describe('useNotifications Hook', () => {
   describe('Notification handling', () => {
     it('should handle incoming notifications', async () => {
       const mockValue1 = new DataView(new ArrayBuffer(4));
-      mockValue1.setUint32(0, 0x12345678, true);
+      mockValue1.setUint32(0, 0x12_34_56_78, true);
 
       const mockValue2 = new DataView(new ArrayBuffer(4));
-      mockValue2.setUint32(0, 0x87654321, true);
+      mockValue2.setUint32(0, 0x87_65_43_21, true);
 
       // Capture the notification callback
       let notificationCallback: ((value: DataView) => void) | null = null;
       mockDevice.subscribeAsync.mockImplementation(
         (_svc: string, _char: string, cb: (value: DataView) => void) => {
           notificationCallback = cb;
-          return jest.fn();
+          return vi.fn();
         }
       );
 
@@ -214,7 +215,7 @@ describe('useNotifications Hook', () => {
       mockDevice.subscribeAsync.mockImplementation(
         (_svc: string, _char: string, cb: (value: DataView) => void) => {
           notificationCallback = cb;
-          return jest.fn();
+          return vi.fn();
         }
       );
 
@@ -247,13 +248,13 @@ describe('useNotifications Hook', () => {
 
     it('should clear history', async () => {
       const mockValue = new DataView(new ArrayBuffer(4));
-      mockValue.setUint32(0, 0x12345678, true);
+      mockValue.setUint32(0, 0x12_34_56_78, true);
 
       let notificationCallback: ((value: DataView) => void) | null = null;
       mockDevice.subscribeAsync.mockImplementation(
         (_svc: string, _char: string, cb: (value: DataView) => void) => {
           notificationCallback = cb;
-          return jest.fn();
+          return vi.fn();
         }
       );
 
@@ -286,33 +287,30 @@ describe('useNotifications Hook', () => {
 
   describe('Options', () => {
     it('should auto-subscribe when autoSubscribe is true', async () => {
-      mockDevice.subscribeAsync.mockReturnValue(jest.fn());
+      mockDevice.subscribeAsync.mockReturnValue(vi.fn());
 
-      const { result } = renderHook(
+      // The auto-subscription and its state update settle inside act()
+      const { result } = await renderHookSettled(
         () => useNotifications(mockDevice as unknown as BeacioDevice, SERVICE, CHARACTERISTIC, { autoSubscribe: true }),
         { wrapper }
       );
 
-      // Wait for auto-subscription to complete and state to update
-      await waitFor(() => {
-        expect(mockDevice.subscribeAsync).toHaveBeenCalledWith(
-          SERVICE,
-          CHARACTERISTIC,
-          expect.any(Function)
-        );
-        expect(result.current.isSubscribed).toBe(true);
-      });
+      expect(mockDevice.subscribeAsync).toHaveBeenCalledWith(
+        SERVICE,
+        CHARACTERISTIC,
+        expect.any(Function)
+      );
+      expect(result.current.isSubscribed).toBe(true);
     });
 
     it('should not auto-subscribe when autoSubscribe is false', async () => {
-      const { result } = renderHook(
+      const { result } = await renderHookSettled(
         () => useNotifications(mockDevice as unknown as BeacioDevice, SERVICE, CHARACTERISTIC, { autoSubscribe: false }),
         { wrapper }
       );
 
-      // Give it time to potentially auto-subscribe (it shouldn't)
-      await new Promise(resolve => setTimeout(resolve, 100));
-
+      // renderHookSettled drained every mount effect and mocked promise, so an
+      // auto-subscription would already have happened; no wall-clock wait needed.
       expect(mockDevice.subscribeAsync).not.toHaveBeenCalled();
       expect(result.current.isSubscribed).toBe(false);
     });
@@ -320,7 +318,7 @@ describe('useNotifications Hook', () => {
 
   describe('Cleanup', () => {
     it('should clean up on unmount', async () => {
-      const unsubFn = jest.fn();
+      const unsubFn = vi.fn();
       mockDevice.subscribeAsync.mockReturnValue(unsubFn);
 
       const { result, unmount } = renderHook(
@@ -361,26 +359,9 @@ describe('useNotifications Hook', () => {
     });
   });
 
-  describe('Hook return values', () => {
-    it('should return all expected properties', () => {
-      const { result } = renderHook(
-        () => useNotifications(mockDevice as unknown as BeacioDevice, SERVICE, CHARACTERISTIC),
-        { wrapper }
-      );
-
-      expect(result.current).toHaveProperty('isSubscribed');
-      expect(result.current).toHaveProperty('value');
-      expect(result.current).toHaveProperty('history');
-      expect(result.current).toHaveProperty('subscribe');
-      expect(result.current).toHaveProperty('unsubscribe');
-      expect(result.current).toHaveProperty('clear');
-      expect(result.current).toHaveProperty('error');
-    });
-  });
-
   describe('Edge cases', () => {
     it('should handle multiple subscriptions gracefully', async () => {
-      const unsubFn = jest.fn();
+      const unsubFn = vi.fn();
       mockDevice.subscribeAsync.mockReturnValue(unsubFn);
 
       const { result } = renderHook(
@@ -403,7 +384,7 @@ describe('useNotifications Hook', () => {
     });
 
     it('should handle multiple unsubscriptions gracefully', async () => {
-      const unsubFn = jest.fn();
+      const unsubFn = vi.fn();
       mockDevice.subscribeAsync.mockReturnValue(unsubFn);
 
       const { result } = renderHook(

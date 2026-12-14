@@ -1,0 +1,20 @@
+{
+  "name": "beacio",
+  "interface": {
+    "displayName": "beacio"
+  },
+  "plugins": [
+    {
+      "name": "beacio",
+      "source": {
+        "source": "url",
+        "url": "https://github.com/wklm/beacio-sdk.git"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Developer Tools"
+    }
+  ]
+}

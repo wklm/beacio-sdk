@@ -1,0 +1,35 @@
+{
+  "uri": "skill://web-bluetooth-device-app/SKILL.md",
+  "frontmatter": {
+    "name": "web-bluetooth-device-app",
+    "description": "Build Bluetooth LE web apps for iPhone or iPad Safari with background connections and peripheral mode. Use to create, adapt or debug Web Bluetooth sites, BLE device controls, sensor dashboards, custom GATT protocols, locked-screen sessions, alerts, beacon scans, timed writes or advertising a service from a phone. Examples include heart rate wearables, smart lights, hardware wallets, scooters and custom telemetry. Covers the beacio extension and real-device testing.",
+    "license": "MIT"
+  },
+  "resources": [
+    {
+      "uri": "skill://web-bluetooth-device-app/SKILL.md",
+      "digest": "sha256:76e2b3fd4d7c782b77e9247d891156495aba0a937d8ee5abc50d4cd2a9fdea8b",
+      "size": 7852
+    },
+    {
+      "uri": "skill://web-bluetooth-device-app/references/api-reference.md",
+      "digest": "sha256:b71f43414051a44948397921f9972b2921a26e1bb81cc074de0c99ead7375181",
+      "size": 8451
+    },
+    {
+      "uri": "skill://web-bluetooth-device-app/references/quickstart.md",
+      "digest": "sha256:655d88acc9d2aa7ba2d46d6bbd333ca96c1ec3d3e3d160ffe27e4247be302533",
+      "size": 19850
+    },
+    {
+      "uri": "skill://web-bluetooth-device-app/references/recipes.md",
+      "digest": "sha256:2d41d66431f79cd32b0405fe5ba4dbb2fea6860ff20c637fc2098c196e447c20",
+      "size": 4716
+    },
+    {
+      "uri": "skill://web-bluetooth-device-app/references/troubleshooting.md",
+      "digest": "sha256:f75628f48d631d8687f83d0dfeb391765656c03d1f0524bc59d8f1b2c4a31ebb",
+      "size": 3018
+    }
+  ]
+}

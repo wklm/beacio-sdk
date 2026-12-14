@@ -1,0 +1,18 @@
+{
+  "$schema": "https://code.claude.com/schemas/marketplace.json",
+  "name": "beacio",
+  "owner": {
+    "name": "beacio",
+    "url": "https://beacio.com"
+  },
+  "metadata": {
+    "description": "Build Bluetooth LE web apps for iPhone or iPad Safari with background connections and peripheral mode."
+  },
+  "plugins": [
+    {
+      "name": "beacio",
+      "source": "./",
+      "description": "Build Bluetooth LE web apps for iPhone or iPad Safari with background connections and peripheral mode."
+    }
+  ]
+}

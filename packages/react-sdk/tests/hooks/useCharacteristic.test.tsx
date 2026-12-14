@@ -2,6 +2,7 @@ import React from 'react';
 import { renderHook, act } from '@testing-library/react';
 import { BeacioProvider } from '../../src/core/BeacioProvider';
 import { useCharacteristic } from '../../src/hooks/useCharacteristic';
+import { renderHookSettled } from '../helpers/settle';
 
 function createMockDevice() {
   const characteristic = {
@@ -18,16 +19,16 @@ function createMockDevice() {
       reliableWrite: false,
       writableAuxiliaries: false,
     },
-    getDescriptor: jest.fn().mockResolvedValue({ uuid: 'descriptor-1' }),
-    getDescriptors: jest.fn().mockResolvedValue([{ uuid: 'descriptor-1' }]),
+    getDescriptor: vi.fn().mockResolvedValue({ uuid: 'descriptor-1' }),
+    getDescriptors: vi.fn().mockResolvedValue([{ uuid: 'descriptor-1' }]),
   };
 
   const service = {
     uuid: 'service-uuid',
-    getCharacteristic: jest.fn().mockResolvedValue(characteristic),
+    getCharacteristic: vi.fn().mockResolvedValue(characteristic),
   };
 
-  const unsubscribe = jest.fn();
+  const unsubscribe = vi.fn();
 
   const device = {
     id: 'device-1',
@@ -35,14 +36,14 @@ function createMockDevice() {
     connected: true,
     raw: {
       gatt: {
-        getPrimaryService: jest.fn().mockResolvedValue(service),
+        getPrimaryService: vi.fn().mockResolvedValue(service),
       },
     },
-    getPrimaryServices: jest.fn().mockResolvedValue([service]),
-    read: jest.fn().mockResolvedValue(new DataView(new Uint8Array([1, 2, 3]).buffer)),
-    write: jest.fn().mockResolvedValue(undefined),
-    writeWithoutResponse: jest.fn().mockResolvedValue(undefined),
-    subscribeAsync: jest.fn().mockImplementation(async (_svc, _char, callback) => {
+    getPrimaryServices: vi.fn().mockResolvedValue([service]),
+    read: vi.fn().mockResolvedValue(new DataView(new Uint8Array([1, 2, 3]).buffer)),
+    write: vi.fn().mockResolvedValue(undefined),
+    writeWithoutResponse: vi.fn().mockResolvedValue(undefined),
+    subscribeAsync: vi.fn().mockImplementation(async (_svc, _char, callback) => {
       callback(new DataView(new Uint8Array([9]).buffer));
       return unsubscribe;
     }),
@@ -56,9 +57,9 @@ describe('useCharacteristic', () => {
     <BeacioProvider>{children}</BeacioProvider>
   );
 
-  it('resolves the characteristic from device and uuids', () => {
+  it('resolves the characteristic from device and uuids', async () => {
     const { device } = createMockDevice();
-    const { result } = renderHook(() => useCharacteristic(device as never, 'service-uuid', 'char-uuid'), { wrapper });
+    const { result } = await renderHookSettled(() => useCharacteristic(device as never, 'service-uuid', 'char-uuid'), { wrapper });
 
     expect(result.current.characteristicUUID).toBe('char-uuid');
     expect(result.current.serviceUUID).toBe('service-uuid');
@@ -82,7 +83,7 @@ describe('useCharacteristic', () => {
 
   it('subscribes and unsubscribes using device.subscribe', async () => {
     const { device, unsubscribe } = createMockDevice();
-    const handler = jest.fn();
+    const handler = vi.fn();
     const { result } = renderHook(() => useCharacteristic(device as never, 'service-uuid', 'char-uuid'), { wrapper });
 
     await act(async () => {
@@ -103,7 +104,7 @@ describe('useCharacteristic', () => {
 
   it('sets error when read fails on a device', async () => {
     const { device } = createMockDevice();
-    device.read = jest.fn().mockRejectedValue(new Error('GATT read failed'));
+    device.read = vi.fn().mockRejectedValue(new Error('GATT read failed'));
 
     const { result } = renderHook(() => useCharacteristic(device as never, 'service-uuid', 'char-uuid'), { wrapper });
 
@@ -118,7 +119,7 @@ describe('useCharacteristic', () => {
 
   it('sets error when write fails on a device', async () => {
     const { device } = createMockDevice();
-    device.write = jest.fn().mockRejectedValue(new Error('Write rejected'));
+    device.write = vi.fn().mockRejectedValue(new Error('Write rejected'));
 
     const { result } = renderHook(() => useCharacteristic(device as never, 'service-uuid', 'char-uuid'), { wrapper });
 
@@ -132,7 +133,7 @@ describe('useCharacteristic', () => {
 
   it('sets error when writeWithoutResponse fails', async () => {
     const { device } = createMockDevice();
-    device.writeWithoutResponse = jest.fn().mockRejectedValue(new Error('WriteWR failed'));
+    device.writeWithoutResponse = vi.fn().mockRejectedValue(new Error('WriteWR failed'));
 
     const { result } = renderHook(() => useCharacteristic(device as never, 'service-uuid', 'char-uuid'), { wrapper });
 
@@ -182,7 +183,7 @@ describe('useCharacteristic', () => {
 
   it('clears previous error on successful read', async () => {
     const { device } = createMockDevice();
-    device.read = jest.fn()
+    device.read = vi.fn()
       .mockRejectedValueOnce(new Error('Temporary failure'))
       .mockResolvedValueOnce(new DataView(new Uint8Array([42]).buffer));
 
@@ -203,12 +204,12 @@ describe('useCharacteristic', () => {
   it('updates value through subscription notifications', async () => {
     const { device } = createMockDevice();
     let emitNotification: ((dv: DataView) => void) | undefined;
-    device.subscribeAsync = jest.fn().mockImplementation(async (_s, _c, callback) => {
+    device.subscribeAsync = vi.fn().mockImplementation(async (_s, _c, callback) => {
       emitNotification = callback;
-      return jest.fn();
+      return vi.fn();
     });
 
-    const handler = jest.fn();
+    const handler = vi.fn();
     const { result } = renderHook(() => useCharacteristic(device as never, 'service-uuid', 'char-uuid'), { wrapper });
 
     await act(async () => {
@@ -228,12 +229,12 @@ describe('useCharacteristic', () => {
 
   it('sets error and isNotifying=false when subscribe fails', async () => {
     const { device } = createMockDevice();
-    device.subscribeAsync = jest.fn().mockRejectedValue(new Error('Notification not supported'));
+    device.subscribeAsync = vi.fn().mockRejectedValue(new Error('Notification not supported'));
 
     const { result } = renderHook(() => useCharacteristic(device as never, 'service-uuid', 'char-uuid'), { wrapper });
 
     await act(async () => {
-      await result.current.subscribe(jest.fn());
+      await result.current.subscribe(vi.fn());
     });
 
     expect(result.current.isNotifying).toBe(false);
@@ -243,10 +244,10 @@ describe('useCharacteristic', () => {
 
   it('tears down old subscription when subscribing again', async () => {
     const { device } = createMockDevice();
-    const unsub1 = jest.fn();
-    const unsub2 = jest.fn();
+    const unsub1 = vi.fn();
+    const unsub2 = vi.fn();
     let callCount = 0;
-    device.subscribeAsync = jest.fn().mockImplementation(async () => {
+    device.subscribeAsync = vi.fn().mockImplementation(async () => {
       callCount++;
       return callCount === 1 ? unsub1 : unsub2;
     });
@@ -254,13 +255,13 @@ describe('useCharacteristic', () => {
     const { result } = renderHook(() => useCharacteristic(device as never, 'service-uuid', 'char-uuid'), { wrapper });
 
     await act(async () => {
-      await result.current.subscribe(jest.fn());
+      await result.current.subscribe(vi.fn());
     });
     expect(result.current.isNotifying).toBe(true);
 
     // Subscribe again -- should tear down first subscription
     await act(async () => {
-      await result.current.subscribe(jest.fn());
+      await result.current.subscribe(vi.fn());
     });
 
     expect(unsub1).toHaveBeenCalled();
@@ -272,7 +273,7 @@ describe('useCharacteristic', () => {
     const { result, unmount } = renderHook(() => useCharacteristic(device as never, 'service-uuid', 'char-uuid'), { wrapper });
 
     await act(async () => {
-      await result.current.subscribe(jest.fn());
+      await result.current.subscribe(vi.fn());
     });
     expect(result.current.isNotifying).toBe(true);
 
@@ -281,13 +282,13 @@ describe('useCharacteristic', () => {
     expect(unsubscribe).toHaveBeenCalled();
   });
 
-  it('returns null device when none is provided', () => {
-    const { result } = renderHook(() => useCharacteristic(undefined, 'service-uuid', 'char-uuid'), { wrapper });
+  it('returns null device when none is provided', async () => {
+    const { result } = await renderHookSettled(() => useCharacteristic(undefined, 'service-uuid', 'char-uuid'), { wrapper });
     expect(result.current.device).toBeNull();
   });
 
-  it('returns null UUIDs when none are provided', () => {
-    const { result } = renderHook(() => useCharacteristic(undefined, undefined, undefined), { wrapper });
+  it('returns null UUIDs when none are provided', async () => {
+    const { result } = await renderHookSettled(() => useCharacteristic(undefined, undefined, undefined), { wrapper });
     expect(result.current.serviceUUID).toBeNull();
     expect(result.current.characteristicUUID).toBeNull();
     expect(result.current.device).toBeNull();

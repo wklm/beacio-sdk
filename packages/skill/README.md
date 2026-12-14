@@ -1,40 +1,25 @@
-<p align="center">
-  <a href="https://beacio.com"><img src="https://beacio.com/img/logo.png" alt="beacio" width="84" height="84"></a>
-</p>
-
 # @beacio/skill
 
-Agent skill file for beacio integration. Contains a `SKILL.md` that AI coding agents (Claude Code, Cursor, Copilot) can discover and use to add iOS Safari Bluetooth support to any web project.
+Help your coding agent build or adapt Bluetooth Low Energy web apps for iPhone and iPad. Start with the [quickstart](https://beacio.com/docs-md/quickstart.md) or give your agent a local copy. No package is required for a working Web Bluetooth site. Safari gains `navigator.bluetooth` through the beacio extension. Connections while locked, alerts, beacon scans, timed writes and peripheral mode have [additional requirements](https://beacio.com/docs-md/premium.md).
 
-## What is SKILL.md?
+## Use the skill offline
 
-`SKILL.md` is a structured markdown file with frontmatter that agents match on keywords like `bluetooth`, `ios`, `safari`, `ble`, `web-bluetooth`, and `requestDevice`. When an agent detects a relevant task, it reads the skill file for step-by-step integration instructions -- install `@beacio/core` (import the `@beacio/core/detect` banner), add the snippet, verify with `npx beacio check`.
+For projects that keep agent resources in npm, install with `npm install --save-dev @beacio/skill`. This package contains instructions and examples. It has no application runtime. An npm install alone does not configure a coding agent.
 
-## Install
+Copy the entire `node_modules/@beacio/skill/skills/web-bluetooth-device-app/` directory, including `references/`, into the skill directory your agent reads. Review existing files first.
 
-```bash
-npm install @beacio/skill
-```
+| Agent | Project directory |
+| --- | --- |
+| Codex, GitHub Copilot, Gemini CLI | `.agents/skills/` |
+| Claude Code | `.claude/skills/` |
+| Cursor | `.cursor/skills/` |
 
-The package ships only `SKILL.md` -- no runtime code. Agents resolve the file via `node_modules/@beacio/skill/SKILL.md`.
+Or read [the instructions](skills/web-bluetooth-device-app/SKILL.md) directly. Try “Build a BLE dashboard for my sensor on iPhone. Alert me when a reading crosses a threshold.” Supply a protocol if the device uses custom services.
 
-## How agents use it
+## Integration files
 
-1. User asks "add Bluetooth support to my iOS web app"
-2. Agent matches keywords in `SKILL.md` frontmatter (`bluetooth`, `ios`, `safari`)
-3. Agent reads the skill and follows the integration steps
-4. Result: `@beacio/core` installed (with the `@beacio/core/detect` banner wired in), snippet added, `npx beacio check` passes
+- `skills/web-bluetooth-device-app/SKILL.md` and its references form the portable skill. Use that single folder for new installs. It includes local examples for a central and a peripheral.
+- `SKILL.md` at the package root remains a compatibility entry for consumers reading the package's main file.
+- `mcp-skill.json` contains a [Skills over MCP](https://modelcontextprotocol.io/extensions/skills/overview) entry. Its resource URIs refer to files under the named folder. Verify raw byte sizes and SHA-256 digests before serving them. The file alone neither starts a server nor activates a skill.
 
-## AI agent integration
-
-MCP server for coding agents (Claude Code, Cursor, Copilot):
-
-```
-npx -y @beacio/mcp
-```
-
-Full SDK reference for LLM context: <https://beacio.com/llms-full.txt>
-
-## Two scopes
-
-The **`@beacio/*`** packages (`core`, `profiles`, `react`) are the cross-browser BLE SDK -- they work on any platform with Web Bluetooth support (Chrome, Edge, iOS Safari via the extension). The **`@beacio/*`** packages (`detect`, `cli`, `mcp`, `skill`) handle iOS-specific extension detection, install prompts, and agent tooling. Use both together for full iOS Safari coverage.
+See [other installation options](https://github.com/wklm/beacio-sdk/blob/main/SKILLS.md).

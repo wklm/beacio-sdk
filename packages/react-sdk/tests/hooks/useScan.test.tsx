@@ -1,34 +1,42 @@
+import type { Mock } from 'vitest';
+import { useEffect } from 'react';
 import { renderHook, act } from '@testing-library/react';
 import { useScan } from '../../src/hooks/useScan';
-import { useBeacio } from '../../src/core/BeacioProvider';
+import { useBeacioContext } from '../../src/core/BeacioProvider';
+import type { ScanOwner } from '../../src/core/BeacioContext';
 import { BeacioDevice } from '@beacio/core';
+import { renderHookSettled } from '../helpers/settle';
 
-// Mock the useBeacio hook
-jest.mock('../../src/core/BeacioProvider', () => ({
-  useBeacio: jest.fn()
+// The provider owns the handle. The hook receives cancellation for its request.
+vi.mock('../../src/core/BeacioProvider', () => ({
+  useBeacioContext: vi.fn()
 }));
 
 describe('useScan', () => {
-  let mockRequestLEScan: jest.Mock;
-  let mockStopScan: jest.Mock;
-  let mockScan: { active: boolean; stop: jest.Mock };
+  let mockRequestLEScan: Mock;
+  let mockStopScan: Mock;
+  let mockScan: { active: boolean; stop: Mock };
 
   beforeEach(() => {
-    mockRequestLEScan = jest.fn();
-    mockStopScan = jest.fn();
+    mockRequestLEScan = vi.fn();
+    mockStopScan = vi.fn();
     mockScan = {
       active: false,
       stop: mockStopScan
     };
 
-    (useBeacio as jest.Mock).mockReturnValue({
-      requestLEScan: mockRequestLEScan,
-      stopScan: jest.fn()
+    (useBeacioContext as Mock).mockReturnValue({
+      requestLEScan: (options: BluetoothLEScanOptions | undefined, owner: ScanOwner) => {
+        owner.cancel = () => {
+          if (mockScan.active) {mockScan.stop();}
+        };
+        return mockRequestLEScan(options);
+      }
     });
   });
 
   afterEach(() => {
-    jest.clearAllMocks();
+    vi.clearAllMocks();
   });
 
   describe('Initial State', () => {
@@ -64,7 +72,7 @@ describe('useScan', () => {
         await result.current.start();
       });
       
-      expect(mockRequestLEScan).toHaveBeenCalledWith({});
+      expect(mockRequestLEScan).toHaveBeenCalledWith(undefined);
       expect(result.current.scanState).toBe('scanning');
     });
 
@@ -99,6 +107,68 @@ describe('useScan', () => {
       expect(mockRequestLEScan).toHaveBeenCalledTimes(1);
     });
 
+    // start() was keyed on scanState, which it sets, so it changed
+    // identity on every call. An effect keyed on start() re-ran it, and when no
+    // scan started (requestLEScan() -> null) scanState went back to 'idle' and
+    // the effect started another one, forever.
+    it('an effect keyed on start() runs it once when no scan starts', async () => {
+      mockRequestLEScan.mockResolvedValue(null);
+      // Safety cap only: with the bug the effect loops, and the cap turns that
+      // into a fast count mismatch instead of a hang.
+      const CAP = 20;
+      let effectRuns = 0;
+
+      const { result } = await renderHookSettled(() => {
+        const scan = useScan();
+        const { start } = scan;
+        useEffect(() => {
+          effectRuns += 1;
+          if (effectRuns > CAP) {return;}
+          void start();
+        }, [start]);
+        return scan;
+      });
+
+      expect(effectRuns).toBe(1);
+      expect(mockRequestLEScan).toHaveBeenCalledTimes(1);
+      expect(result.current.scanState).toBe('idle');
+
+      // A scan that never started does not block the next start(), whether
+      // requestLEScan() returned null or threw.
+      mockRequestLEScan.mockRejectedValueOnce(new Error('Bluetooth not available'));
+      await act(async () => {
+        await result.current.start();
+      });
+      expect(result.current.scanState).toBe('idle');
+      await act(async () => {
+        await result.current.start();
+      });
+      expect(mockRequestLEScan).toHaveBeenCalledTimes(3);
+    });
+
+    it('start() keeps its identity, and a second start() in the same tick does not request a second scan', async () => {
+      mockRequestLEScan.mockResolvedValue(mockScan);
+      const { result } = renderHook(() => useScan());
+      const { start } = result.current;
+
+      await act(async () => {
+        await Promise.all([start(), start()]);
+      });
+
+      expect(mockRequestLEScan).toHaveBeenCalledTimes(1);
+      expect(result.current.scanState).toBe('scanning');
+      expect(result.current.start).toBe(start);
+
+      act(() => {
+        result.current.stop();
+      });
+      await act(async () => {
+        await result.current.start();
+      });
+      expect(mockRequestLEScan).toHaveBeenCalledTimes(2);
+      expect(result.current.start).toBe(start);
+    });
+
     it('should accept additional scan options', async () => {
       mockRequestLEScan.mockResolvedValue(mockScan);
       const { result } = renderHook(() => useScan());
@@ -121,11 +191,6 @@ describe('useScan', () => {
     it('should stop active scan', async () => {
       mockScan.active = true;
       mockRequestLEScan.mockResolvedValue(mockScan);
-      
-      (useBeacio as jest.Mock).mockReturnValue({
-        requestLEScan: mockRequestLEScan,
-        stopScan: jest.fn()
-      });
       
       const { result } = renderHook(() => useScan());
       
@@ -163,7 +228,7 @@ describe('useScan', () => {
         gatt: { connected: false }
       };
 
-      let advertisementCallback: ((event: Event) => void) | undefined;
+      let advertisementCallback: ((event: { device: object; rssi?: number; uuids?: Array<string> }) => void) | undefined;
       mockRequestLEScan.mockImplementation(async (_options) => {
         // Capture the event listener
         setTimeout(() => {
@@ -181,7 +246,7 @@ describe('useScan', () => {
       const { result } = renderHook(() => useScan());
       
       // Set up listener
-      (navigator as { bluetooth?: { addEventListener: jest.Mock; removeEventListener: jest.Mock } }).bluetooth?.addEventListener.mockImplementation((event: string, callback: (event: Event) => void) => {
+      (navigator as unknown as { bluetooth?: { addEventListener: Mock; removeEventListener: Mock } }).bluetooth?.addEventListener.mockImplementation((event: string, callback: (event: { device: object; rssi?: number; uuids?: Array<string> }) => void) => {
         if (event === 'advertisementreceived') {
           advertisementCallback = callback;
         }
@@ -193,12 +258,12 @@ describe('useScan', () => {
 
       // Wait for advertisement
       await act(async () => {
-        await new Promise(resolve => setTimeout(resolve, 20));
+        await new Promise(resolve => { setTimeout(resolve, 20); });
       });
 
       expect(result.current.devices).toHaveLength(1);
       expect(result.current.devices[0]).toBeInstanceOf(BeacioDevice);
-      expect((result.current.devices[0] as BeacioDevice).raw).toBe(mockDevice);
+      expect((result.current.devices[0]).raw).toBe(mockDevice);
     });
 
     it('should prevent duplicate devices', async () => {
@@ -208,12 +273,12 @@ describe('useScan', () => {
         gatt: { connected: false }
       };
 
-      let advertisementCallback: ((event: Event) => void) | undefined;
+      let advertisementCallback: ((event: { device: object; rssi?: number; uuids?: Array<string> }) => void) | undefined;
       mockRequestLEScan.mockImplementation(async () => mockScan);
 
       const { result } = renderHook(() => useScan());
       
-      (navigator as { bluetooth?: { addEventListener: jest.Mock; removeEventListener: jest.Mock } }).bluetooth?.addEventListener.mockImplementation((event: string, callback: (event: Event) => void) => {
+      (navigator as unknown as { bluetooth?: { addEventListener: Mock; removeEventListener: Mock } }).bluetooth?.addEventListener.mockImplementation((event: string, callback: (event: { device: object; rssi?: number; uuids?: Array<string> }) => void) => {
         if (event === 'advertisementreceived') {
           advertisementCallback = callback;
         }
@@ -245,8 +310,8 @@ describe('useScan', () => {
       const { result } = renderHook(() => useScan());
       
       // Add some devices first
-      let advertisementCallback: ((event: Event) => void) | undefined;
-      (navigator as { bluetooth?: { addEventListener: jest.Mock; removeEventListener: jest.Mock } }).bluetooth?.addEventListener.mockImplementation((event: string, callback: (event: Event) => void) => {
+      let advertisementCallback: ((event: { device: object; rssi?: number; uuids?: Array<string> }) => void) | undefined;
+      (navigator as unknown as { bluetooth?: { addEventListener: Mock; removeEventListener: Mock } }).bluetooth?.addEventListener.mockImplementation((event: string, callback: (event: { device: object; rssi?: number; uuids?: Array<string> }) => void) => {
         if (event === 'advertisementreceived') {
           advertisementCallback = callback;
         }
@@ -296,11 +361,6 @@ describe('useScan', () => {
       mockScan.active = true;
       mockRequestLEScan.mockResolvedValue(mockScan);
       
-      (useBeacio as jest.Mock).mockReturnValue({
-        requestLEScan: mockRequestLEScan,
-        stopScan: jest.fn()
-      });
-
       const { result, unmount } = renderHook(() => useScan());
       
       await act(async () => {
@@ -310,7 +370,7 @@ describe('useScan', () => {
       unmount();
 
       expect(mockStopScan).toHaveBeenCalled();
-      expect((navigator as { bluetooth?: { addEventListener: jest.Mock; removeEventListener: jest.Mock } }).bluetooth?.removeEventListener).toHaveBeenCalled();
+      expect((navigator as unknown as { bluetooth?: { addEventListener: Mock; removeEventListener: Mock } }).bluetooth?.removeEventListener).toHaveBeenCalled();
     });
   });
 });

@@ -1,9 +1,9 @@
 /**
  * S5 steps A-B — the CONDITIONS table, the row-passing branded factory, and the
- * table-first classifier (docs/reviews/2026-08-12-error-classification-panel/
- * S5-DESIGN.md §1-§4; R1-R3 applied, R3 extended to the sanitize fixed-point).
+ * table-first classifier (Error Classification Panel: S5 Design §1-§4;
+ * R1-R3 applied, R3 extended to the sanitize fixed-point).
  *
- * Oracle rules (§7-A — the table must not test itself): the 13 expected
+ * Oracle rules (§7-A — the table must not test itself): the 14 expected
  * (id, domName, message, code) tuples are HARDCODED below, byte-copied from the
  * emitter sources, never derived from the module; factory output is
  * byte-compared against the LEGACY template-literal interpolation (incl. R2's
@@ -12,32 +12,35 @@
  * group is a failure rather than something to adjudicate; adjudication prose
  * lives HERE in CONDITION_META (R1c), totality-asserted — never in shipped rows.
  *
- * Emitter provenance (re-verified 2026-08-12; cdn-restore-pending added by the
- * L1 restore-window work 2026-08-13): page-bootstrap.ts:532 grant-wall,
- * :606 the activation rows; src/beacio/api/bluetooth.ts:924 chooser-cancelled;
- * src/cdn/beacio.ts:559-562 cdn-dormant and :854 cdn-restore-pending (the hold
- * deadline reject); packages/core/src/auto.ts:498-503
- * unsupported-platform-install (exact concat of its three literals);
- * src/extension/injected-full.ts:347 bridge-unavailable;
- * testing/mocks/bluetooth.ts:88-91/:96-99 and characteristics.ts:90-93/
- * :167-170/:412-415 the five mock rows (R5a: the characteristic row is
- * getCharacteristic at :167-170, NOT the :136 NetworkError).
+ * Emitter provenance — every clause cited by SYMBOL, never by line (U351-9b
+ * repair round 5: the whole block had rotted to line anchors, and a "re-verified"
+ * sentence carrying dead anchors is worse than no citation at all; cdn-restore-
+ * pending added by the L1 restore-window work 2026-08-13): src/extension/page/site-gate.ts
+ * `dormantSettlement` grant-wall and `activationRefusal` the three activation rows; `requestDevice`'s USER_CANCELLED branch in
+ * src/beacio/api/bluetooth.ts chooser-cancelled (that file is a family
+ * file whose line numbers move under this note); src/cdn/beacio.ts
+ * `requestActivation` cdn-dormant and the hold-deadline `tap.reject`
+ * cdn-restore-pending; the UNSUPPORTED_PLATFORM_INSTALL throw at the end of
+ * packages/core/src/auto.ts's install-banner rejection path
+ * unsupported-platform-install (exact concat of its three literals); the
+ * BRIDGE_UNAVAILABLE reject in src/extension/page/page-transport.ts bridge-unavailable;
+ * testing/mocks/bluetooth.ts `requestDevice` (MOCK_NO_ADAPTER then
+ * MOCK_NO_DEVICE_MATCH) and characteristics.ts `getPrimaryService` /
+ * `getCharacteristic` / `getDescriptor` the five mock rows (R5a: the
+ * characteristic row is `getCharacteristic`'s MOCK_CHARACTERISTIC_ABSENT throw,
+ * NOT either NetworkError in that file).
  *
- * jsdom; @jest/globals import style (project_jest_globals_import_gotcha).
+ * jsdom; vitest import style (explicit test imports).
  */
-import { describe, expect, it } from '@jest/globals';
-import {
-  CONDITIONS,
-  PAGE_BOOTSTRAP_CONDITIONS,
-  beacioDomException,
-  type ConditionId,
-  type StaticConditionId,
-} from '../src/error-conditions';
-import { classifyError, sanitizeNativeMessage, type BeacioErrorCode } from '../src/error-taxonomy';
+import { describe, expect, it } from 'vitest';
+import { CONDITIONS, beacioDomException } from '../src/error-conditions';
+import type { ConditionId, StaticConditionId } from '../src/error-conditions';
+import { classifyError, sanitizeNativeMessage } from '../src/error-taxonomy';
+import type { BeacioErrorCode } from '../src/error-taxonomy';
 
 const SAMPLE_UUID = '0000180d-0000-1000-8000-00805f9b34fb';
 
-/** THE HARDCODED ORACLE — 13 tuples, byte-for-byte from the emitter sources. */
+/** THE HARDCODED ORACLE — 14 tuples, byte-for-byte from the emitter sources. */
 const EXPECTED: ReadonlyArray<{
   readonly id: ConditionId;
   readonly domName: 'NotFoundError';
@@ -47,6 +50,7 @@ const EXPECTED: ReadonlyArray<{
   { id: 'chooser-cancelled', domName: 'NotFoundError', message: 'User cancelled the requestDevice() chooser.', code: 'USER_CANCELLED' },
   { id: 'activation-dismissed', domName: 'NotFoundError', message: 'User cancelled the requestDevice() chooser.', code: 'USER_CANCELLED' },
   { id: 'activation-enable-timed-out', domName: 'NotFoundError', message: 'Beacio activation timed out', code: 'EXTENSION_NOT_ENABLED' },
+  { id: 'activation-reload-required', domName: 'NotFoundError', message: 'Reload this page and try again.', code: 'EXTENSION_NOT_ENABLED' },
   { id: 'grant-wall', domName: 'NotFoundError', message: 'User has not enabled Web Bluetooth for this origin.', code: 'EXTENSION_NOT_ENABLED' },
   { id: 'cdn-dormant', domName: 'NotFoundError', message: 'Beacio is installed but not active. Follow the Beacio setup prompt, then retry.', code: 'EXTENSION_NOT_ENABLED' },
   { id: 'cdn-restore-pending', domName: 'NotFoundError', message: 'Beacio is still starting up in this tab. Wait a moment, then retry.', code: 'EXTENSION_NOT_ENABLED' },
@@ -71,8 +75,8 @@ type ConditionDecision =
   | { readonly kind: 'awaiting-decision'; readonly openQuestion: string };
 
 const CONDITION_META: Readonly<Record<ConditionId, ConditionDecision>> = {
-  'chooser-cancelled': { kind: 'adjudicated', note: 'Convention-5 seam (bluetooth.ts:919-925): wire USER_CANCELLED → this frozen Chromium sentence.' },
-  'activation-dismissed': { kind: 'adjudicated', note: 'Banner dismissed: content-full.ts:527 → page-bootstrap.ts:606. One of three sharers of the cancel sentence.' },
+  'chooser-cancelled': { kind: 'adjudicated', note: "Convention-5 seam (requestDevice's USER_CANCELLED branch in bluetooth.ts): wire USER_CANCELLED → this frozen Chromium sentence." },
+  'activation-dismissed': { kind: 'adjudicated', note: "Banner dismissed: dispatchActivationResult's dismissed branch in content-full.ts → activationRefusal in src/extension/page/site-gate.ts. One of TWO sharers of the cancel sentence — three until V7 gave activation-enable-timed-out its own copy (see the next row)." },
   'activation-enable-timed-out': {
     kind: 'adjudicated',
     note:
@@ -83,9 +87,14 @@ const CONDITION_META: Readonly<Record<ConditionId, ConditionDecision>> = {
       'text-classifies extension-not-enabled on its own. R3\'s message-aware "drop the cancel-sentence ' +
       'lie" branch is now a VERSION-SKEW GUARD only (pre-V7 emitters still ship cancel bytes with this ' +
       'code); the live sentence is ECHOED (adds-detail), never dropped to the SUGGESTION. ' +
-      'Covers both content-full.ts:558 (timer fired) and :562 (ACTIVATE_BLE send failed).',
+      "Covers both of content-full.ts's enable-timed-out dispatchActivationResult calls: the " +
+      'activationReadyTimeout callback (timer fired) and the catch around the ACTIVATE_BLE send.',
   },
-  'grant-wall': { kind: 'adjudicated', note: 'G1/LESCAN-01 ported from page-bootstrap.ts:518-530: "API not enabled for this origin", one construction site, two callers.' },
+  'grant-wall': { kind: 'adjudicated', note: 'G1/LESCAN-01, first in the retired page-bootstrap.ts scanUnavailableError: "API not enabled for this origin"; now dormantSettlement in src/extension/page/site-gate.ts.' },
+  'activation-reload-required': {
+    kind: 'adjudicated',
+    note: 'a late document cannot activate in place. Its bounded reload request settles the chooser with a truthful reload instruction, preserving NotFoundError/EXTENSION_NOT_ENABLED without claiming cancellation or timeout.',
+  },
   'cdn-dormant': { kind: 'adjudicated', note: 'Grant-wall on the CDN surface (cdn/beacio.ts requestActivation). Reported DEVICE_NOT_FOUND until 2026-08-12 because nothing enumerated it.' },
   'cdn-restore-pending': {
     kind: 'awaiting-decision',
@@ -98,9 +107,9 @@ const CONDITION_META: Readonly<Record<ConditionId, ConditionDecision>> = {
       '(NOT_FOUND_FRAGMENTS) and this is cdn-dormant\'s nearest sibling — but it is imperfect in ' +
       'TWO recorded ways, and neither is fixable without a human decision. (a) RETRIABILITY: this ' +
       'condition IS retriable — a second tap after the heal works, 6/6 on hardware — yet ' +
-      'EXTENSION_NOT_ENABLED is outside RETRIABLE_CODES, so withRetry() will not retry the one ' +
+      'EXTENSION_NOT_ENABLED is outside RETRIABLE_CODES, so connectWithRetry() will not retry the one ' +
       'condition in the table that most deserves it. (b) RECOVERY COPY: EXTENSION_NOT_ENABLED\'s ' +
-      'documented remedy is "aA -> Manage Extensions -> Allow Every Website", which is wrong here — ' +
+      'documented remedy is "Page Menu -> beacio -> Allow on Every Website", which is wrong here — ' +
       'this user has already done that, which is exactly why the beacio_seen hint exists. The two ' +
       'candidate fixes are the same shape as the bridge-unavailable row\'s: reuse an existing ' +
       'retriable code (TIMEOUT is unreachable for a NotFoundError carrier without a new ' +
@@ -116,15 +125,15 @@ const CONDITION_META: Readonly<Record<ConditionId, ConditionDecision>> = {
       'W10-PARITY3: "Content script not available" is an internal transport failure, not a device ' +
       "absence, so DEVICE_NOT_FOUND (pinned here as today's behaviour) is dishonest to an SDK consumer. " +
       'The two candidate fixes both need a human decision because both change consumer semantics: ' +
-      '(a) map it to the existing GATT_OPERATION_FAILED, which is RETRIABLE — withRetry() would then ' +
+      '(a) map it to the existing GATT_OPERATION_FAILED, which is RETRIABLE — connectWithRetry() would then ' +
       'auto-retry a dead bridge; or (b) add a new non-retriable BeacioErrorCode (e.g. ' +
       'EXTENSION_BRIDGE_UNAVAILABLE), which grows the public taxonomy. Not taken unilaterally.',
   },
   'mock-no-adapter': { kind: 'adjudicated', note: 'Period-less ON PURPOSE (≠ Chromium\'s "Bluetooth adapter not available." — do not "fix" it); never a classifier row.' },
   'mock-no-device-match': { kind: 'adjudicated', note: 'Mock chooser found nothing; the heuristics already answer DEVICE_NOT_FOUND.' },
   'mock-service-absent': { kind: 'adjudicated', note: 'SERVICE_NOT_FOUND deliberately unreachable for DOMException carriers (the NotFoundError arm classifies by reason only); changing that is a separate reviewed decision.' },
-  'mock-characteristic-absent': { kind: 'adjudicated', note: 'Same rationale as mock-service-absent; emitter is getCharacteristic (characteristics.ts:167-170 — R5a).' },
-  'mock-descriptor-absent': { kind: 'adjudicated', note: 'Same rationale as mock-service-absent; emitter is the descriptor lookup (characteristics.ts:412-415).' },
+  'mock-characteristic-absent': { kind: 'adjudicated', note: "Same rationale as mock-service-absent; emitter is characteristics.ts's getCharacteristic (R5a — not a NetworkError site)." },
+  'mock-descriptor-absent': { kind: 'adjudicated', note: "Same rationale as mock-service-absent; emitter is the descriptor lookup in characteristics.ts's getDescriptor." },
 };
 
 const substituted = (message: string): string => message.replace('{uuid}', () => SAMPLE_UUID);
@@ -133,9 +142,9 @@ const classified = (message: string): BeacioErrorCode =>
   classifyError('NotFoundError', message, 'GATT_OPERATION_FAILED').code;
 
 describe('S5-A: the CONDITIONS table (hardcoded-tuple oracle)', () => {
-  it('is total over exactly the 13 expected ids, both directions', () => {
+  it('is total over exactly the 14 expected ids, both directions', () => {
     expect(Object.keys(CONDITIONS).sort()).toEqual(EXPECTED.map((row) => row.id).sort());
-    expect(EXPECTED).toHaveLength(13);
+    expect(EXPECTED).toHaveLength(14);
   });
 
   it.each(EXPECTED)('row $id carries the byte-frozen tuple', ({ id, domName, message, code }) => {
@@ -154,19 +163,19 @@ describe('S5-A: the CONDITIONS table (hardcoded-tuple oracle)', () => {
 
   it('rows and the aggregate are frozen', () => {
     expect(Object.isFrozen(CONDITIONS)).toBe(true);
-    for (const { id } of EXPECTED) expect(Object.isFrozen(CONDITIONS[id])).toBe(true);
+    for (const { id } of EXPECTED) {expect(Object.isFrozen(CONDITIONS[id])).toBe(true);}
   });
 
   it('CONDITION_META is total and every awaiting-decision entry carries a real open question', () => {
     expect(Object.keys(CONDITION_META).sort()).toEqual(EXPECTED.map((row) => row.id).sort());
     for (const { id } of EXPECTED) {
       const meta = CONDITION_META[id];
-      if (meta.kind === 'awaiting-decision') expect(meta.openQuestion.length).toBeGreaterThan(80);
-      else expect(meta.note.length).toBeGreaterThan(0);
+      if (meta.kind === 'awaiting-decision') {expect(meta.openQuestion.length).toBeGreaterThan(80);}
+      else {expect(meta.note.length).toBeGreaterThan(0);}
     }
   });
 
-  it('GH #354, expressed: chooser-cancelled + activation-dismissed share the frozen cancel sentence; enable-timed-out has its OWN honest sentence', () => {
+  it('the out-of-band code, expressed: chooser-cancelled + activation-dismissed share the frozen cancel sentence; enable-timed-out has its OWN honest sentence', () => {
     expect(CONDITIONS['chooser-cancelled'].message).toBe('User cancelled the requestDevice() chooser.');
     expect(CONDITIONS['activation-dismissed'].message).toBe(CONDITIONS['chooser-cancelled'].message);
     expect(CONDITIONS['chooser-cancelled'].code).toBe('USER_CANCELLED');
@@ -191,7 +200,8 @@ describe('S5-A: the row-passing branded factory (R1 + R2)', () => {
   );
 
   it('template rows match the LEGACY template-literal interpolation byte-for-byte', () => {
-    // The exact expressions the mocks evaluate today (characteristics.ts:91/:168/:413).
+    // The exact expressions the mocks evaluate today, in characteristics.ts's
+    // getPrimaryService / getCharacteristic / getDescriptor.
     expect(beacioDomException(CONDITIONS['mock-service-absent'], SAMPLE_UUID).message).toBe(`No Services matching UUID ${SAMPLE_UUID} found`);
     expect(beacioDomException(CONDITIONS['mock-characteristic-absent'], SAMPLE_UUID).message).toBe(`No Characteristics matching UUID ${SAMPLE_UUID} found`);
     expect(beacioDomException(CONDITIONS['mock-descriptor-absent'], SAMPLE_UUID).message).toBe(`No Descriptors matching UUID ${SAMPLE_UUID} found`);
@@ -213,21 +223,6 @@ describe('S5-A: the row-passing branded factory (R1 + R2)', () => {
     expect(beacioDomException(CONDITIONS['grant-wall'], 'x')).toBeInstanceOf(DOMException);
     // @ts-expect-error — an unbranded inline row is NOT an ErrorCondition (R1a brand).
     expect(beacioDomException({ id: 'grant-wall', domName: 'NotFoundError', message: 'forged', code: 'EXTENSION_NOT_ENABLED' })).toBeInstanceOf(DOMException);
-  });
-});
-
-describe('S5-A: the page-bootstrap payload rows', () => {
-  it('carries exactly the three page-realm conditions, message + code, byte-equal to their source rows', () => {
-    expect(Object.keys(PAGE_BOOTSTRAP_CONDITIONS).sort()).toEqual(['activation-dismissed', 'activation-enable-timed-out', 'grant-wall']);
-    for (const id of ['grant-wall', 'activation-dismissed', 'activation-enable-timed-out'] as const) {
-      expect(Object.keys(PAGE_BOOTSTRAP_CONDITIONS[id])).toEqual(['message', 'code']);
-      expect(PAGE_BOOTSTRAP_CONDITIONS[id].message).toBe(CONDITIONS[id].message);
-      // GH #354: the payload row carries the truthful code out-of-band, so the
-      // bootstrap mint can attach it as the symbol-keyed discriminator.
-      expect(PAGE_BOOTSTRAP_CONDITIONS[id].code).toBe(CONDITIONS[id].code);
-      // The bootstrap mint hardcodes 'NotFoundError' (freeze C4) — the source rows must agree.
-      expect(CONDITIONS[id].domName).toBe('NotFoundError');
-    }
   });
 });
 
@@ -254,6 +249,7 @@ describe('S5-A: the sentence-group rule (every shared sentence carries ONE code,
 describe('S5-B: table-first classifier (fragments = sanitize fixed-point of the frozen sentences)', () => {
   const SWAPPED: ReadonlyArray<{ id: ConditionId; code: BeacioErrorCode }> = [
     { id: 'activation-enable-timed-out', code: 'EXTENSION_NOT_ENABLED' },
+    { id: 'activation-reload-required', code: 'EXTENSION_NOT_ENABLED' },
     { id: 'grant-wall', code: 'EXTENSION_NOT_ENABLED' },
     { id: 'cdn-dormant', code: 'EXTENSION_NOT_ENABLED' },
     { id: 'cdn-restore-pending', code: 'EXTENSION_NOT_ENABLED' },

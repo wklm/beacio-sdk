@@ -1,110 +1,19 @@
-// One smoke test: the real page against a stub of navigator.bluetooth, the standard Web Bluetooth API
+// The real page against a stub of navigator.bluetooth, the standard Web Bluetooth API
 // plus beacio's backgroundSync. It does not prove radio behaviour or iOS background timing.
-import { test, expect } from '@playwright/test';
+import { test, expect as baseExpect } from '@playwright/test';
+import { once } from 'node:events';
 import { readFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { serveDemo } from './fixture.js';
 
 const here = (path) => new URL(path, import.meta.url);
 const SERVICE = '0000fff0-0000-1000-8000-00805f9b34fb';
-
-// Runs in the page before app.js and blink.js. sessionStorage survives a reload, like a real registration.
-function installDouble() {
-  const saved = (key) => sessionStorage.getItem(key) === '1';
-  const ble = (window.__ble = { writes: [], order: [], programs: [], overlaps: 0, busy: false, failNext: false,
-    failService: false, disconnects: 0, inTap: null, requestOptions: null,
-    get registered() { return saved('registered'); },
-    set registered(on) { on ? sessionStorage.setItem('registered', '1') : sessionStorage.removeItem('registered'); } });
-  if (saved('noBluetooth')) return Object.defineProperty(navigator, 'bluetooth', { configurable: true, value: undefined });
-  const later = (value, ms = 0) => new Promise((done) => setTimeout(done, ms, value)); // a real IPC round trip
-
-  // One GATT operation at a time, as in Web Bluetooth: a second one while one is pending is rejected.
-  // A write takes longer than the page's 500 ms tick, so the page must skip a tick while one is pending.
-  async function gatt(operation) {
-    if (ble.busy) {
-      ble.overlaps += 1;
-      throw new DOMException('GATT operation already in progress.', 'NetworkError');
-    }
-    ble.busy = true;
-    try { return await operation(); } finally { ble.busy = false; }
-  }
-
-  let connected = false;
-  // The LED keeps its last value across visits; a new one starts at BE AC, like the emulator.
-  const last = JSON.parse(sessionStorage.getItem('led') ?? '[190, 172]');
-  const characteristic = Object.assign(new EventTarget(), {
-    id: 'led-instance-id', uuid: '0000fff1-0000-1000-8000-00805f9b34fb', notifying: false,
-    value: new DataView(Uint8Array.from(last).buffer),
-    readValue: () => gatt(() => later(characteristic.value)),
-    writeValue: (data) => gatt(async () => {
-      const bytes = Array.from(new Uint8Array(data.buffer, data.byteOffset, data.byteLength));
-      ble.order.push(`write:${bytes}`);
-      await later(undefined, 600);
-      if (ble.failNext) {
-        ble.failNext = false;
-        throw new DOMException('GATT Server is disconnected. Cannot perform GATT operations.', 'NetworkError');
-      }
-      ble.writes.push(bytes);
-      sessionStorage.setItem('led', JSON.stringify(bytes));
-      characteristic.value = new DataView(Uint8Array.from(bytes).buffer);
-      // Echo, like the emulator. While beacio runs a value can arrive twice, so send it twice.
-      for (let i = 0; i < 2; i += 1) {
-        if (characteristic.notifying) characteristic.dispatchEvent(new Event('characteristicvaluechanged'));
-      }
-    }),
-    async startNotifications() { characteristic.notifying = true; return characteristic; },
-  });
-  const service = { uuid: '0000fff0-0000-1000-8000-00805f9b34fb', getCharacteristic: async () => characteristic };
-  const device = Object.assign(new EventTarget(), { id: 'led-device', name: 'EmulatedPeripheral' });
-  device.gatt = {
-    device, get connected() { return connected; },
-    async connect() { connected = true; return device.gatt; },
-    // As in Web Bluetooth: no-op when not connected; the event comes on a later task.
-    disconnect() {
-      if (!connected) return;
-      connected = false;
-      later().then(() => { ble.disconnects += 1; device.dispatchEvent(new Event('gattserverdisconnected')); });
-    },
-    async getPrimaryService() {
-      if (!ble.failService) return service;
-      ble.failService = false; // for example a 'Make it yours' service this LED does not have
-      throw new DOMException('No Services matching UUID found in Device.', 'NotFoundError');
-    },
-  };
-
-  // unregister completes on a later macrotask, so Stop must await it before writing off.
-  const registration = { id: 'r1', type: 'connection',
-    unregister: () => later().then(() => { ble.order.push('unregister'); ble.registered = false; }) };
-  const backgroundSync = {
-    async requestBackgroundConnection(options) {
-      ble.programs.push(structuredClone(options));
-      ble.order.push('register');
-      ble.registered = true;
-      return registration;
-    },
-    getRegistrations: () => later(ble.registered ? [registration, { id: 'p1', type: 'periodic' }] : []),
-  };
-  const bluetooth = {
-    async requestDevice(options) {
-      ble.requestOptions = options;
-      ble.inTap = window.event?.type === 'click'; // called during the tap itself, before any await
-      return device;
-    },
-  };
-  if (!saved('noPrograms')) bluetooth.backgroundSync = backgroundSync;
-  Object.defineProperty(navigator, 'bluetooth', { configurable: true, value: bluetooth });
-}
+const TICK_MS = 2000; // blink.js: one command every 2 s, in both modes
+const expect = baseExpect.configure({ timeout: 4 * TICK_MS + 7000 }); // room for a skipped tick or two
 
 test('guides each step, blinks in both modes and stops cleanly', async ({ page }) => {
-  await page.route('**', (route) => route.abort()); // no network at all
-  const served = []; // the files of this folder the page loaded, like a static host serves them
-  await page.route('https://led.test/**', async (route) => {
-    const path = new URL(route.request().url()).pathname;
-    const file = path === '/' ? 'index.html' : path.slice(1);
-    const body = await readFile(here(`../${file}`)).catch(() => null);
-    if (!body) return route.fulfill({ status: 404 });
-    served.push(file);
-    await route.fulfill({ body, contentType: file.endsWith('.js') ? 'text/javascript' : 'text/html' });
-  });
-  await page.addInitScript(installDouble);
+  test.setTimeout(120_000); // real time: each write takes 2.1 s and the page ticks every 2 s
+  const served = await serveDemo(page);
   const ble = (key) => page.evaluate((k) => window.__ble[k], key);
   const flag = (key) => page.evaluate((k) => sessionStorage.setItem(k, '1'), key);
   const button = page.locator('#go');
@@ -147,7 +56,7 @@ test('guides each step, blinks in both modes and stops cleanly', async ({ page }
     await expect(steps).toHaveText([/^1Open the beacio app/, /^2Tap Connect/]);
     await expect(card).toContainText('Tap Connect');
     await expect(page.getByRole('img', { name: /^Who does what: this page/ })).toBeVisible();
-    await expect(page.getByRole('img', { name: /^Timeline: when the page is hidden/ })).toBeVisible();
+    await expect(page.getByRole('img', { name: /^Timeline: while the page is visible, the page and the beacio program blink alike/ })).toBeVisible();
     await expect(page.getByRole('listitem').filter({ hasText: 'not an iOS limit' })).toBeVisible();
     await expect(banner).toBeHidden(); // nothing left running
   });
@@ -196,7 +105,7 @@ test('guides each step, blinks in both modes and stops cleanly', async ({ page }
     await page.getByRole('button', { name: 'Stop' }).click();
     await expect(button).toHaveText('Start blinking');
     const count = (await ble('writes')).length;
-    await page.waitForTimeout(650);
+    await page.waitForTimeout(TICK_MS + 200); // longer than one tick
     const writes = await ble('writes');
     expect(writes.length).toBe(count);
     expect(writes.at(-1)).toEqual([0]);
@@ -208,13 +117,14 @@ test('guides each step, blinks in both modes and stops cleanly', async ({ page }
   await test.step('background continuity: beacio runs the program; Stop unregisters before off', async () => {
     await page.getByRole('radio', { name: 'Background continuity' }).check();
     await button.click();
+    await expect(page.locator('#app')).toHaveAttribute('data-state', 'background');
     await expect(button).toHaveText('Stop');
     expect(await ble('programs')).toEqual([{ deviceId: 'led-device', program: {
       deviceId: 'led-device', characteristicId: 'led-instance-id', activeWhen: 'always',
       cycle: { frames: [[1], [0]], timer: { cadence: 'uniform', everyMs: 2000 } } } }]);
     const writes = (await ble('writes')).length;
     await hideAndReturn();
-    await page.waitForTimeout(650);
+    await page.waitForTimeout(TICK_MS + 200); // longer than one tick
     expect((await ble('writes')).length).toBe(writes); // the page itself writes nothing
     expect(await ble('registered')).toBe(true); // hiding the page never stops it
     await expect(steps).toHaveText([/^6Come back/, /^7Tap Stop/]);
@@ -222,12 +132,16 @@ test('guides each step, blinks in both modes and stops cleanly', async ({ page }
     await button.click();
     await expect(button).toHaveText('Start blinking');
     expect((await ble('order')).slice(-3)).toEqual(['register', 'unregister', 'write:0']);
+    await expect(page.locator('#fg-input')).toBeChecked();
   });
 
   await test.step('on load, a program from an earlier visit gets a banner with one Stop', async () => {
-    await page.evaluate(() => { window.__ble.registered = true; });
+    await page.getByRole('radio', { name: 'Background continuity' }).check();
+    await button.click();
+    await expect(page.locator('#app')).toHaveAttribute('data-state', 'background');
+    await expect(button).toHaveText('Stop');
     await page.reload();
-    await expect(banner).toContainText('A blink program from your last visit is still running');
+    await expect(banner).toContainText('This page saved a blink program from your last visit');
     await expect(button).toBeHidden(); // the banner's Stop is the only action
     await expect(steps).toHaveText([/^7Tap Stop/]);
     await page.getByRole('button', { name: 'Stop' }).click();
@@ -239,16 +153,18 @@ test('guides each step, blinks in both modes and stops cleanly', async ({ page }
     await expect(message).toHaveText('Stopped. The LED keeps its last state.');
   });
 
-  await test.step('a program found on connect must be stopped first, then off', async () => {
+  await test.step('a connection without this page’s record is left alone', async () => {
     await page.evaluate(() => { window.__ble.registered = true; });
     await connect();
-    await expect(lamp).toHaveAccessibleName('LED off'); // read on connect: the LED kept its last value
-    await expect(banner).toContainText('still running');
-    await expect(page.getByRole('radio', { name: 'Background continuity' })).toBeChecked(); // the leftover is a program
-    await page.getByRole('button', { name: 'Stop' }).click();
-    await expect(button).toHaveText('Start blinking');
-    expect(await ble('registered')).toBe(false);
-    expect((await ble('order')).slice(-2)).toEqual(['unregister', 'write:0']);
+    await expect(lamp).toHaveAccessibleName('LED off');
+    await expect(banner).toBeHidden();
+    await expect(message).toContainText('background settings in beacio');
+    await page.getByRole('radio', { name: 'Background continuity' }).check();
+    await button.click();
+    await expect(button).toBeEnabled();
+    await expect(message).toContainText('background settings in beacio');
+    expect(await ble('registered')).toBe(true);
+    expect(await ble('order')).toEqual(['unregister']); // only the previous step
   });
 
   await test.step('without backgroundSync, only foreground is offered', async () => {
@@ -270,7 +186,7 @@ test('guides each step, blinks in both modes and stops cleanly', async ({ page }
     await expect(message).toHaveText('GATT Server is disconnected. Cannot perform GATT operations.');
     await expect(button).toHaveText('Start blinking');
     const count = (await ble('writes')).length;
-    await page.waitForTimeout(1300);
+    await page.waitForTimeout(TICK_MS + 200); // longer than one tick
     expect((await ble('writes')).length).toBe(count); // the timer stopped
   });
 
@@ -284,3 +200,67 @@ test('guides each step, blinks in both modes and stops cleanly', async ({ page }
     expect(pageErrors).toEqual([]);
   });
 });
+
+// Playwright routing turns off the HTTP cache. Use a loopback server and keep one
+// browser context across the deployment, just like revisiting the GitHub Pages site.
+const revision = '2.2.4';
+for (const entry of ['index.html', '?v=' + revision]) {
+  test('a cached previous demo cannot supply either module to the new Stop controls at ' + entry, async ({ page }) => {
+    const root = '/beacio-sdk/';
+    const old = {
+      'index.html': '<script type="module" src="app.js"></script>',
+      'app.js': "import './blink.js'; window.oldApp = true;",
+      'blink.js': 'window.oldBlink = true;',
+    };
+    const current = new Map();
+    for (const name of Object.keys(old)) current.set(name, await readFile(here('../' + name)));
+    const modules = [];
+    let deployed = false;
+    const server = createServer((request, response) => {
+      const url = new URL(request.url, 'http://127.0.0.1');
+      const name = url.pathname.slice(root.length) || 'index.html';
+      if (!url.pathname.startsWith(root) || !current.has(name)) return response.writeHead(404).end();
+      const script = name.endsWith('.js');
+      if (script) modules.push(url);
+      response.writeHead(200, {
+        'Content-Type': script ? 'text/javascript' : 'text/html',
+        'Cache-Control': 'max-age=600',
+      });
+      response.end(deployed ? current.get(name) : old[name]);
+    });
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    try {
+      const errors = [];
+      page.on('pageerror', error => errors.push(error.message));
+      await page.addInitScript(() => {
+        window.removed = 0;
+        const unrelated = { type: 'connection', id: 'other', createdAt: 12345,
+          async unregister() { window.removed++; } };
+        const backgroundSync = { async getRegistrations() { return [unrelated]; } };
+        Object.defineProperty(navigator, 'bluetooth', { value: { backgroundSync } });
+      });
+      const demo = 'http://127.0.0.1:' + server.address().port + root;
+      const oldModules = () => page.evaluate(() => [Boolean(window.oldApp), Boolean(window.oldBlink)]);
+      await page.goto(demo);
+      expect(await oldModules()).toEqual([true, true]);
+      expect(modules.map(url => url.search)).toEqual(['', '']);
+      modules.length = 0;
+      await page.goto(demo + '?warm');
+      expect(await oldModules()).toEqual([true, true]);
+      expect(modules).toHaveLength(0); // prove both old modules are cached
+
+      deployed = true;
+      await page.goto(demo + entry);
+      expect(await oldModules()).toEqual([false, false]);
+      expect(modules.map(url => url.pathname)).toEqual([root + 'app.js', root + 'blink.js']);
+      expect(modules.map(url => url.searchParams.get('v'))).toEqual([revision, revision]);
+      await expect(page.locator('#msg')).toContainText('background settings in beacio');
+      await expect(page.locator('#stop-leftover')).toBeHidden();
+      expect(await page.evaluate(() => window.removed)).toBe(0);
+      expect(errors).toEqual([]);
+    } finally {
+      await new Promise(resolve => server.close(resolve));
+    }
+  });
+}

@@ -1,0 +1,28 @@
+{
+  "$schema": "https://context7.com/schema/context7.json",
+  "projectTitle": "beacio",
+  "description": "Build Bluetooth LE web apps for iPhone or iPad Safari. Start with standard Web Bluetooth or custom GATT. Add background connections, timed programs, local alerts or phone-as-peripheral mode.",
+  "folders": [
+    "packages/core",
+    "packages/react-sdk",
+    "packages/mcp",
+    "packages/skill/skills/web-bluetooth-device-app"
+  ],
+  "excludeFolders": [
+    "dist",
+    "node_modules",
+    "tests",
+    "test",
+    "__tests__",
+    "coverage"
+  ],
+  "excludeFiles": [
+    "CHANGELOG.md"
+  ],
+  "rules": [
+    "Safari has no built-in Web Bluetooth. Enable the beacio Safari extension on a permitted HTTPS website. Existing Web Bluetooth apps can work with no code changes. The SDK is optional.",
+    "Use navigator.bluetooth.requestDevice directly on a tap for GATT. Include all needed services. For broadcast-only devices check requestLEScan separately. For peripheral mode the phone advertises without a chooser.",
+    "Check the exact window.beacioIOS method for background connections, alerts, timed programs and peripheral mode. See https://beacio.com/docs-md/premium.md for companion and website pass requirements.",
+    "Preserve the user's design and protocol. Keep data local. Confirm actuator writes for the selected device and session and critical actions individually. Never automate firmware or bypass vendor authentication."
+  ]
+}

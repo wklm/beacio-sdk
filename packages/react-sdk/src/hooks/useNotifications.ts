@@ -37,7 +37,7 @@ export function useNotifications(
 ): UseNotificationsReturn {
   const [isSubscribed, setIsSubscribed] = useState(false);
   const [value, setValue] = useState<DataView | null>(null);
-  const [history, setHistory] = useState<NotificationEntry[]>([]);
+  const [history, setHistory] = useState<Array<NotificationEntry>>([]);
   const [error, setError] = useState<BeacioError | null>(null);
 
   const unsubscribeRef = useRef<(() => void) | null>(null);
@@ -55,7 +55,7 @@ export function useNotifications(
   }, [maxHistory]);
 
   const subscribe = useCallback(async (): Promise<void> => {
-    if (isSubscribedRef.current) return;
+    if (isSubscribedRef.current) {return;}
 
     if (!device || !device.connected) {
       setError(new BeacioError('INVALID_PARAMETER', 'Device not available or not connected'));
@@ -69,15 +69,15 @@ export function useNotifications(
       unsubscribeRef.current = unsub;
       isSubscribedRef.current = true;
       setIsSubscribed(true);
-    } catch (err) {
-      setError(BeacioError.from(err));
+    } catch (error_) {
+      setError(BeacioError.from(error_));
       isSubscribedRef.current = false;
       setIsSubscribed(false);
     }
   }, [device, service, characteristic, callback]);
 
   const unsubscribe = useCallback(async (): Promise<void> => {
-    if (!isSubscribedRef.current) return;
+    if (!isSubscribedRef.current) {return;}
 
     unsubscribeRef.current?.();
     unsubscribeRef.current = null;

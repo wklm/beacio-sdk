@@ -1,10 +1,13 @@
 {
   "name": "@beacio/skill",
-  "version": "2.1.0",
-  "description": "Agent skill for beacio SDK integration — works with Claude Code, Cursor, Copilot",
+  "version": "2.2.4",
+  "description": "Build Bluetooth LE web apps for iPhone and iPad Safari with background connections, alerts, timed writes and peripheral mode",
   "main": "SKILL.md",
-  "files": ["SKILL.md", "README.md", "AGENTS.md"],
-  "keywords": ["skill", "agent", "bluetooth", "ios", "safari", "ble", "web-bluetooth", "webbluetooth", "beacio", "claude", "cursor", "copilot", "mcp", "ai", "polyfill", "web-bluetooth-polyfill", "safari-bluetooth", "navigator-bluetooth"],
+  "files": ["SKILL.md", "README.md", "AGENTS.md", "mcp-skill.json", "skills/web-bluetooth-device-app"],
+  "scripts": {
+    "prepublishOnly": "node ../../scripts/ci/local/npm-prepublish-check.mjs --self"
+  },
+  "keywords": ["skill", "agent", "bluetooth", "ios", "safari", "ble", "web-bluetooth", "webbluetooth", "beacio", "claude", "cursor", "copilot", "mcp", "ai", "gatt", "iphone", "ipad", "background-sync", "peripheral", "safari-bluetooth", "navigator-bluetooth"],
   "author": "wklm",
   "license": "MIT",
   "repository": {

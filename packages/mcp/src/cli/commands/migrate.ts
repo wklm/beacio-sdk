@@ -1,209 +1,96 @@
-/**
- * `npx beacio migrate` command
- *
- * BROWNFIELD counterpart of `beacio init`. Where `init` scaffolds a greenfield app,
- * `migrate` performs the three concrete edits that make an ALREADY-WORKING Web Bluetooth
- * app (e.g. a vendored-jQuery static-HTML site) work on iOS Safari:
- *
- *   1. insert the canonical beacio bootstrap into <head> BEFORE the first navigator.bluetooth
- *      read (a static app reads it synchronously, so a body-end/deferred insert loses the
- *      parse-time gate race — this is exactly what `init`'s `</body>` insert gets wrong);
- *   2. add `optionalServices` onto the existing iOS `if (…)` requestDevice branch (e.g. `if (isIOS())`);
- *   3. swap the active-path message that sends users to Bluefy or a Web BLE browser for the beacio
- *      install/enable affordance.
- *
- * It is IDEMPOTENT by construction (AC#3): each edit is gated on the SPECIFIC artifact it
- * introduces (the canonical bootstrap filename, an iOS-branch optionalServices, the absence
- * of a third-party-browser alert) — never the brittle `content.includes('beacio')` substring
- * `init` uses — so a second run is a byte-identical no-op. The transform mirrors the MCP
- * `beacio_patch_existing_app` action; the two emit the same edits. It reuses the ONE canonical
- * bootstrap artifact documented in the webble quickstart — no fourth bootstrap variant.
- */
-
-import * as fs from 'fs';
-import * as path from 'path';
+import { UsageError } from '../../errors.js';
+import { createHash } from 'node:crypto';
+import { writeFileSync } from 'node:fs';
+import { dirname, join, posix } from 'node:path';
+import { runPatchExistingApp, safeSourcePath } from '../../tools/patch-existing-app.js';
+import { scriptSources } from '../../tools/source-analysis.js';
+import type { Finding } from '../../tools/source-analysis.js';
+import { projectSourceAt } from '../utils/project.js';
 import { detectFramework } from '../utils/framework-detect.js';
-import {
-  CANONICAL_BOOTSTRAP_URL,
-  findIosOptionsBranch,
-  iosBranchWithOptionalServices,
-  THIRD_PARTY_BROWSER_RE,
-  THIRD_PARTY_BROWSER_REPLACEMENT,
-} from '../../tools/patch-existing-app.js';
 
-// The three-edit transform (brace-matched iOS branch, optionalServices splice,
-// third-party-browser regex + replacement) and the ONE canonical bootstrap URL are
-// SINGLE-SOURCED from `beacio_patch_existing_app` (patch-existing-app.ts) — the MCP
-// tool this CLI mirrors. `migrate` orchestrates those pure transforms against disk;
-// it never re-declares them (they must emit byte-identical edits).
-export { CANONICAL_BOOTSTRAP_URL };
+const blocked = {
+  no_entry: 'No supported static HTML entry. Keep the existing project and inspect its browser-side code manually.',
+  unreadable: 'Could not inspect the source safely. No files changed.',
+  too_many_scripts: 'Too many scripts for a bounded migration. Review locally. No files changed.',
+};
 
-/** Stable marker used for idempotency — the canonical bootstrap artifact filename. */
-const BOOTSTRAP_MARKER = 'browser-auto.global.js';
-
-const BOOTSTRAP_TAG =
-  `  <!-- beacio: @beacio/core polyfill (the canonical classic browser-auto.global.js build) loaded FIRST — ` +
-  `before the app entry — so navigator.bluetooth is patched before any parse-time \`if (navigator.bluetooth)\` ` +
-  `gate runs. Self-no-ops on Chrome/Android and on iOS with the extension active. Vendor (self-host) this file ` +
-  `for a security-sensitive deploy. -->\n` +
-  `  <script src="${CANONICAL_BOOTSTRAP_URL}" data-operator-name="this app"></script>`;
-
-// --- pure transforms (exported for unit reuse; the CLI just orchestrates them) ---------
-
-/** Insert the canonical bootstrap into <head>; idempotent on the bootstrap artifact filename. */
-function injectBootstrap(html: string): string {
-  if (html.includes(BOOTSTRAP_MARKER)) return html;
-  if (/<head[^>]*>/i.test(html)) return html.replace(/<head[^>]*>/i, (m) => `${m}\n${BOOTSTRAP_TAG}`);
-  if (/<html[^>]*>/i.test(html)) return html.replace(/<html[^>]*>/i, (m) => `${m}\n<head>\n${BOOTSTRAP_TAG}\n</head>`);
-  return `${BOOTSTRAP_TAG}\n${html}`;
+interface FilePlan {
+  path: string;
+  source: string;
+  proposed: string;
+  findings: Array<Finding>;
+  truncated?: boolean;
+  edits: Array<{ start: number; end: number; note: string }>;
 }
 
-/** Add optionalServices to the iOS requestDevice branch; idempotent (no-op if already present). */
-function injectOptionalServices(js: string): string {
-  const branch = findIosOptionsBranch(js);
-  if (!branch || /optionalServices/.test(branch.body)) return js;
-  return js.replace(branch.full, iosBranchWithOptionalServices(branch.full));
-}
-
-/** Swap the third-party-browser message for the beacio affordance; idempotent. */
-function swapThirdPartyBrowserMessage(js: string): string {
-  if (!THIRD_PARTY_BROWSER_RE.test(js)) return js;
-  return js.replace(THIRD_PARTY_BROWSER_RE, THIRD_PARTY_BROWSER_REPLACEMENT);
-}
-
-// --- brownfield verification predicates (shared with `beacio check --brownfield`) -------
-
-/** True when the iOS requestDevice branch declares optionalServices inside its own braces. */
-export function iosBranchHasOptionalServices(js: string): boolean {
-  const branch = findIosOptionsBranch(js);
-  return branch !== null && /optionalServices/.test(branch.body);
-}
-
-/**
- * True when a live active-path third-party-browser CONNECT-GATE alert remains — the message that
- * dead-ends the Web Bluetooth connect path on iOS (an alert that names Web Bluetooth and sends the
- * user to Bluefy / a Web BLE browser), with or without a guard in front of it. This is the message
- * `swapThirdPartyBrowserMessage` replaces.
- *
- * It is deliberately SCOPED to the connect gate (matching the MCP `no_third_party_browser_string`
- * perl check, which reads only the requestDevice module): a `namePrefix`-only `alert(… Bluefy …)`
- * inside an unrelated DEVICE-CAPABILITY handler — e.g. a firmware-update notice, which is never on
- * the active connect path — is NOT the gate and must not trip this. A broad
- * `alert\(…Bluefy…\)` match would false-positive on those legitimate capability messages.
- */
-export function hasThirdPartyBrowserMessage(js: string): boolean {
-  return /alert\(\s*["'][^"']*(?:Web BLE browser|Web Bluetooth[^"']*Bluefy|Bluefy[^"']*Web Bluetooth)[^"']*["']/.test(
-    js,
-  );
-}
-
-/**
- * True when a beacio bootstrap <script src> tag (the canonical browser-auto.global.js, or a
- * vendored beacio-core-auto.js) appears before the first app-entry <script src="js/…"> tag in
- * the entry HTML — i.e. navigator.bluetooth is patched before the parse-time gate runs.
- */
-export function bootstrapBeforeGate(html: string): boolean {
-  const bootMatch = html.match(
-    /<script\b[^>]*\bsrc\s*=\s*["'][^"']*(?:browser-auto\.global\.js|beacio-core-auto\.js)["'][^>]*>/i,
-  );
-  if (!bootMatch) return false;
-  const gateMatch = html.match(/<script\b[^>]*\bsrc\s*=\s*["']js\/(?!vendor\/beacio)[^"']*["']/i);
-  const bootIdx = bootMatch.index ?? -1;
-  const gateIdx = gateMatch?.index ?? -1;
-  return bootIdx >= 0 && (gateIdx < 0 || bootIdx < gateIdx);
-}
-
-/** Apply all JS-side transforms. */
-function migrateJs(js: string): string {
-  return swapThirdPartyBrowserMessage(injectOptionalServices(js));
-}
-
-// --- file resolution + CLI orchestration ----------------------------------------------
-
-/** Local <script src="…"> JS files referenced by the entry HTML, in document order. */
-function referencedLocalScripts(html: string): string[] {
-  const out: string[] = [];
-  const re = /<script\b[^>]*\bsrc\s*=\s*["']([^"']+)["']/gi;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(html)) !== null) {
-    const src = m[1];
-    if (/^https?:\/\//i.test(src) || src.startsWith('//')) continue; // external
-    if (src.includes(BOOTSTRAP_MARKER)) continue; // the bootstrap itself
-    if (src.endsWith('.js')) out.push(src);
+/** Keep source private to application of the plan. Return only file, offset and reason to the caller. */
+export function planMigration(root: string) {
+  const { entryFile, framework } = detectFramework(root);
+  if (!entryFile || framework !== 'html') {
+    return { status: 'no_entry', message: blocked.no_entry } as const;
   }
-  return out;
-}
-
-/**
- * Resolve the JS file(s) that run the requestDevice flow: any locally-referenced script whose
- * contents read navigator.bluetooth / hold an iOS requestDevice options branch / a
- * third-party-browser alert. Falls back to a conventional js/main.js when the HTML references
- * nothing patchable.
- */
-export function resolveRequestDeviceScripts(projectPath: string, htmlDir: string, html: string): string[] {
-  const hits: string[] = [];
-  for (const rel of referencedLocalScripts(html)) {
-    const abs = path.resolve(htmlDir, rel);
-    if (!abs.startsWith(projectPath)) continue; // stay inside the project
-    if (!fs.existsSync(abs)) continue;
-    const text = fs.readFileSync(abs, 'utf-8');
-    if (/navigator\.bluetooth|Bluefy|Web BLE browser/.test(text) || findIosOptionsBranch(text) !== null) {
-      hits.push(abs);
+  const entry = projectSourceAt(root, entryFile);
+  if (!entry) {
+    return { status: 'unreadable', message: blocked.unreadable } as const;
+  }
+  // Restrict writes to the entry and its directly referenced local scripts.
+  const allowed = new Set([entryFile]);
+  for (const src of scriptSources(entry)) {
+    if (!safeSourcePath(src.replace(/^\.\//, '')) || !/\.[cm]?[jt]s$/.test(src)) {continue;}
+    allowed.add(posix.join(dirname(entryFile), src));
+    if (allowed.size > 16) {
+      return { status: 'too_many_scripts', message: blocked.too_many_scripts } as const;
     }
   }
-  if (hits.length === 0) {
-    const conventional = path.join(htmlDir, 'js', 'main.js');
-    if (fs.existsSync(conventional)) hits.push(conventional);
+  const files: Array<FilePlan> = [];
+  for (const path of allowed) {
+    const source = path === entryFile ? entry : projectSourceAt(root, path);
+    if (!source) {continue;}
+    const { files_to_edit, findings, truncated } = runPatchExistingApp({ entry_js: source, js_path: path });
+    let proposed = source;
+    for (const { start, end, find, insert } of files_to_edit) {
+      if (proposed.slice(start, end) !== find) {throw new Error('Overlapping changes. Review manually.');}
+      proposed = proposed.slice(0, start) + insert + proposed.slice(end);
+    }
+    if (files_to_edit.length) {
+      const after = runPatchExistingApp({ entry_js: proposed, js_path: path });
+      if (after.files_to_edit.length || after.findings.some(f => f.code === 'syntax')) {
+        throw new Error('Could not verify the proposed change. Review manually.');
+      }
+    }
+    const edits = files_to_edit.map(({ start, end, note }) => ({ start, end, note }));
+    files.push({ path, source, proposed, findings, edits, ...(truncated ? { truncated } : {}) });
   }
-  return hits;
+  // The confirmation covers the project, entry and every inspected script.
+  // Prepared source text must never be serialized into a diagnostic or CLI reply.
+  const sha256 = files.some(f => f.edits.length)
+    ? createHash('sha256').update(JSON.stringify([root, files])).digest('hex') : null;
+  return { status: 'ready', sha256, files } as const;
 }
 
-export async function migrate(_args: string[]): Promise<void> {
-  const projectPath = process.cwd();
+export function applyMigration(root: string, files: ReadonlyArray<FilePlan>) {
+  for (const { path, source, proposed, edits } of files) {
+    if (!edits.length) {continue;}
+    if (projectSourceAt(root, path) !== source) {throw new Error('Source changed during migration.');}
+    writeFileSync(join(root, path), proposed);
+  }
+}
 
-  console.log('Detecting framework...');
-  const detection = detectFramework(projectPath);
-  console.log(`  Framework: ${detection.framework}`);
-  console.log(`  Entry file: ${detection.entryFile || '(not found)'}`);
-  console.log();
-
-  if (!detection.entryFile) {
-    console.log('No entry HTML found — nothing to migrate. `beacio migrate` targets an existing');
-    console.log('static/HTML Web Bluetooth app (run it from the app root).');
+export async function migrate(args: Array<string>): Promise<void> {
+  if (args.length > 1 || args.some(arg => arg !== '--dry-run')) {throw new UsageError('Use migrate or migrate --dry-run.');}
+  const preview = args.includes('--dry-run');
+  const root = process.cwd();
+  const plan = planMigration(root);
+  if (plan.status !== 'ready') {
+    console.log(plan.message);
     return;
   }
-
-  const htmlPath = path.join(projectPath, detection.entryFile);
-  const htmlDir = path.dirname(htmlPath);
-
-  // 1) Bootstrap into <head> of the entry HTML (idempotent).
-  const htmlBefore = fs.readFileSync(htmlPath, 'utf-8');
-  const htmlAfter = injectBootstrap(htmlBefore);
-  if (htmlAfter !== htmlBefore) {
-    fs.writeFileSync(htmlPath, htmlAfter);
-    console.log(`Inserted the beacio bootstrap into <head> of ${detection.entryFile}.`);
-  } else {
-    console.log('Bootstrap already present — skipping (idempotent).');
+  if (!preview) {applyMigration(root, plan.files);}
+  for (const { path, findings, edits, truncated } of plan.files) {
+    for (const issue of findings) {console.log(`  ${path} · ${issue.fix} ${issue.service_uuids?.join(', ') ?? ''}`);}
+    if (truncated) {console.log(`  ${path} · More findings omitted. Fix these and recheck.`);}
+    if (edits.length) {console.log(`${preview ? 'Would update' : 'Updated'} ${path}`);}
   }
-
-  // 2)+3) optionalServices + message swap in the requestDevice JS (idempotent).
-  const scripts = resolveRequestDeviceScripts(projectPath, htmlDir, htmlAfter);
-  if (scripts.length === 0) {
-    console.log('No requestDevice() script found to patch (looked for navigator.bluetooth / an iOS requestDevice branch).');
-  }
-  for (const abs of scripts) {
-    const before = fs.readFileSync(abs, 'utf-8');
-    const after = migrateJs(before);
-    const relName = path.relative(projectPath, abs);
-    if (after !== before) {
-      fs.writeFileSync(abs, after);
-      console.log(`Patched ${relName}: iOS optionalServices + install/enable affordance.`);
-    } else {
-      console.log(`${relName} already migrated — skipping (idempotent).`);
-    }
-  }
-
-  console.log();
-  console.log('Migration complete. Next: `npx beacio check --brownfield`, then device-smoke on a');
-  console.log('real iPhone with the beacio Safari extension enabled (the one irreducible human step).');
+  if (!plan.sha256) {console.log('No automatic edits indicated. Review any findings above.');}
+  console.log('Run beacio check --brownfield, then test in Safari.');
 }

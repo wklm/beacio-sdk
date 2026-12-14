@@ -1,225 +1,102 @@
 import { describe, expect, it } from 'vitest';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { execSync } from 'node:child_process';
-import { tmpdir } from 'node:os';
+import { readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { runVerifyIntegration, type VerifyCheck } from '../src/tools/verify-integration.js';
-import {
-  CONNECT_GATE_ALERT,
-  UNPATCHED_HTML,
-  UNPATCHED_JS,
-  writePatchedApp,
-  writeUnpatchedApp,
-} from './fixtures/brownfield-app.js';
+import { runVerifyIntegration } from '../src/tools/verify-integration.js';
+import { migrateIn, syntheticBrownfieldFork } from './support/brownfield-app.js';
 
-// Originally RED: verify-integration gains a brownfield/existing-app mode
-// emitting exact-shell-command + machine-checkable checks for an ALREADY-WRITTEN
-// app: (i) optionalServices present on the iOS requestDevice branch, (ii) bootstrap
-// textually before the first navigator.bluetooth read, (iii) no active-path
-// third-party-browser string. The suite must all-required-pass on a patched
-// app and FAIL on the unpatched one.
+describe('local source checks', () => {
+  it.each([
+    'navigator.bluetooth.requestLEScan({acceptAllAdvertisements:true})',
+    'const [d] = await navigator.bluetooth.getDevices(); await d.watchAdvertisements()',
+    'const devices = await navigator.bluetooth.getDevices(); await devices[0].watchAdvertisements()',
+    'for (const d of await navigator.bluetooth.getDevices()) await d.watchAdvertisements()',
+  ])('recognizes a scan-only app without requiring a GATT chooser %#', source => {
+    expect(runVerifyIntegration({ source, intent: 'nearby' })).toMatchObject({ status: 'static_only', operations: ['scan'] });
+  });
 
-const BROWNFIELD_CHECK_IDS = [
-  'ios_optional_services',
-  'bootstrap_before_gate',
-  'no_third_party_browser_string',
-] as const;
+  it.each(['window.beacioIOS', 'navigator.bluetooth', 'navigator.beacio'])('finds companion programs using %s', root => {
+    const source = `const sync = ${root}.backgroundSync; sync.requestBackgroundConnection({deviceId, program});`;
+    expect(runVerifyIntegration({ source, intent: 'programs' })).toMatchObject({
+      operations: ['connection', 'programs'], status: 'static_only',
+    });
+    expect(runVerifyIntegration({ source: source.replace(', program', ''), intent: 'programs' }).status).toBe('issues_found');
+  });
 
-/**
- * Evaluate a check's shell `command` inside `dir`; a check "passes" when the
- * command exits 0 (the grep-style checks here are written so exit 0 == satisfied).
- */
-function checkPassesIn(dir: string, check: VerifyCheck): boolean {
-  try {
-    execSync(check.command, { cwd: dir, stdio: 'pipe' });
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-describe('verify-integration — brownfield mode (AC#5)', () => {
-  it('brownfield mode emits the three machine-checkable brownfield checks (all required)', () => {
-    // The brownfield seam does not exist yet — passing a mode the current input
-    // type does not model is the RED signal.
-    const out = runVerifyIntegration({ framework: 'html', mode: 'brownfield' } as never);
-    const ids = out.checks.map((c) => c.id);
-    for (const id of BROWNFIELD_CHECK_IDS) {
-      expect(ids, `brownfield check ${id}`).toContain(id);
-    }
-    // All three brownfield checks must be REQUIRED (they gate "brownfield correct").
-    for (const id of BROWNFIELD_CHECK_IDS) {
-      const c = out.checks.find((x) => x.id === id)!;
-      expect(c.required, `${id} is required`).toBe(true);
-      expect(c.command, `${id} has a runnable command`).toBeTruthy();
+  it('requires an SDK operation and accepts a React connection hook', () => {
+    const source = "import {useConnection} from '@beacio/react'; function Pair(){ const {connect} = useConnection({filters:[{name:'Tag'}]}); return <button onClick={connect}>Pair</button>; }";
+    expect(runVerifyIntegration({ source, format: 'tsx', intent: 'connect' }).operations).toContain('sdk');
+    for (const invalid of ["import type { Beacio } from '@beacio/core'; unrelated.requestDevice({});",
+      "import { useConnection } from '@beacio/react'; unrelated.requestDevice({});",
+      'const devices = await navigator.bluetooth.getDevices(); marketing.watchAdvertisements();']) {
+      expect(runVerifyIntegration({ source: invalid }).findings[0].code).toBe('no_ble');
     }
   });
 
-  it('all required brownfield checks PASS on a patched app', async () => {
-    const out = runVerifyIntegration({ framework: 'html', mode: 'brownfield' } as never);
-    const work = await writePatchedApp('brownfield-verify-');
+  it('finds a stale Safari impossibility claim in a real capability guard', () => {
+    const source = "function choose(){ if(!navigator.bluetooth) { alert('Web Bluetooth is unavailable on iOS Safari'); return; } navigator.bluetooth.requestDevice({acceptAllDevices:true}); }";
+    expect(runVerifyIntegration({ source }).findings[0].code).toBe('browser_message');
+    expect(runVerifyIntegration({ source: source.replace('on iOS Safari', 'until you enable beacio in Safari') }).findings).toEqual([]);
+  });
+
+  it('reports the same concrete findings that migrate fixes in an existing static site', async () => {
+    const root = syntheticBrownfieldFork('verify-site-');
     try {
-      for (const id of BROWNFIELD_CHECK_IDS) {
-        const c = out.checks.find((x) => x.id === id)!;
-        expect(checkPassesIn(work, c), `${id} should pass on the patched app`).toBe(true);
-      }
-    } finally {
-      rmSync(work, { recursive: true, force: true });
+      const check = () => runVerifyIntegration({
+        mode: 'brownfield', source: readFileSync(join(root, 'js/main.js'), 'utf8'),
+      });
+      const before = check();
+      expect(before.status).toBe('issues_found');
+      expect(before.findings.map(f => f.code)).toEqual(expect.arrayContaining(['missing_grant', 'browser_message']));
+      expect(before.checks[0].command).toBe('beacio check --brownfield --json');
+      await migrateIn(root);
+      expect(check()).toMatchObject({ status: 'static_only', findings: [] });
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  it('accepts a TSX chooser and distinguishes a missing requested feature', () => {
+    const source = "const tap = () => navigator.bluetooth.requestDevice({filters:[{services:['battery_service']}]}); const view = <button onClick={tap}/>;";
+    expect(runVerifyIntegration({ source, format: 'tsx' }).status).toBe('static_only');
+    expect(runVerifyIntegration({ source, format: 'tsx', intent: 'background' }).findings[0].code).toBe('unsupported_role');
+  });
+
+  it('distinguishes a GATT peripheral call from an unrelated advertise method', () => {
+    const unrelated = 'const hint = window.beacioIOS; marketing.advertise();';
+    const out = runVerifyIntegration({ source: unrelated, intent: 'peripheral' });
+    expect(out.operations).not.toContain('peripheral');
+    expect(out.findings.map(f => f.code)).toContain('unsupported_role');
+    const page = 'const phone = window.beacioIOS?.peripheral; phone.advertise({});';
+    expect(runVerifyIntegration({ source: page }).operations).toContain('peripheral');
+  });
+
+  it('identifies permission checks that can consume a tap', () => {
+    const source = 'async function tap(){await navigator.bluetooth.getAvailability(); await navigator.bluetooth.requestDevice({acceptAllDevices:true});}';
+    expect(runVerifyIntegration({ source }).findings[0].code).toBe('activation');
+    for (const beginning of ['const available = await ', 'if (!await ']) {
+      const test = source.replace('await navigator.bluetooth.getAvailability();',
+        beginning + 'navigator.bluetooth.getAvailability()' + (beginning.startsWith('if') ? ') return;' : ';'));
+      expect(runVerifyIntegration({ source: test }).findings[0].code).toBe('activation');
     }
+    expect(runVerifyIntegration({ source: source.replace('navigator.bluetooth.getAvailability', 'calendar.getAvailability') }).findings).toEqual([]);
   });
 
-  it('FAILS the optionalServices + ordering checks on the unpatched app', () => {
-    const out = runVerifyIntegration({ framework: 'html', mode: 'brownfield' } as never);
-    const work = writeUnpatchedApp('brownfield-verify-');
-    try {
-      const iosCheck = out.checks.find((x) => x.id === 'ios_optional_services')!;
-      const orderCheck = out.checks.find((x) => x.id === 'bootstrap_before_gate')!;
-      const bluefyCheck = out.checks.find((x) => x.id === 'no_third_party_browser_string')!;
-      // The unpatched app must FAIL all three: no iOS-branch optionalServices, no
-      // bootstrap (so no bootstrap-before-gate), and a live Bluefy alert on the
-      // active path.
-      expect(checkPassesIn(work, iosCheck), 'iOS optionalServices should be ABSENT on the unpatched app').toBe(false);
-      expect(checkPassesIn(work, orderCheck), 'bootstrap-before-gate should FAIL on the unpatched app').toBe(false);
-      expect(checkPassesIn(work, bluefyCheck), 'a third-party-browser string is present on the unpatched app').toBe(false);
-    } finally {
-      rmSync(work, { recursive: true, force: true });
-    }
+  it('treats a dynamic service as unresolved rather than an invented requirement', () => {
+    const source = 'navigator.bluetooth.requestDevice({acceptAllDevices:true}); server.getPrimaryService(band.service);';
+    const out = runVerifyIntegration({ source });
+    expect(out.status).toBe('review');
+    expect(out.findings[0].code).toBe('dynamic_service');
+    expect(out.findings[0].service_uuids).toBeUndefined();
   });
 
-  it('fixture sanity: the unpatched app really lacks the patched markers', () => {
-    // Guards the discriminator itself so the AC#5 tests above cannot silently pass
-    // against a mis-shaped fixture.
-    expect(UNPATCHED_HTML).not.toMatch(/beacio/i);
-    expect(UNPATCHED_JS).toMatch(/alert\([^)]*Bluefy/); // live third-party-browser string
-    // the iOS branch sets filters+acceptAllDevices but NOT optionalServices.
-    expect(UNPATCHED_JS).toMatch(/isIOS\(\)\) \{ options\.filters = filters; options\.acceptAllDevices = false; \}/);
-  });
-});
-
-describe('verify-integration brownfield — no_third_party_browser_string is connect-gate-scoped (AC#5)', () => {
-  // AC#5 says the check is for "no active-path third-party-browser string". The CLI
-  // counterpart (`beacio check --brownfield` via hasThirdPartyBrowserMessage in
-  // packages/mcp/src/cli/commands/migrate.ts) is DELIBERATELY scoped to the active connect gate so it
-  // does NOT false-positive on a dead capability-only notice — e.g. a firmware-update
-  // hint that mentions Bluefy inside a device-capability handler, off the active
-  // connect path. The MCP
-  // perl check MUST agree with that scoping, or the two surfaces contradict each
-  // other on the same patched app (CLI: PASS, MCP: FAIL).
-  //
-  // RED before the fix: the MCP command uses a BROAD `alert\([^)]*(?:Bluefy|Web BLE
-  // browser)` that trips on the capability-only notice → exit 1 → check FAILS on an
-  // app the CLI (correctly) passes.
-  const noThirdPartyCheck = (): VerifyCheck => {
-    const out = runVerifyIntegration({ framework: 'html', mode: 'brownfield' } as never);
-    return out.checks.find((c) => c.id === 'no_third_party_browser_string')!;
-  };
-
-  function writeJs(body: string): string {
-    const work = mkdtempSync(join(tmpdir(), 'brownfield-3p-scope-'));
-    mkdirSync(join(work, 'js'), { recursive: true });
-    // Overwrite js/main.js (BROWNFIELD_JS_PATH) with the scenario under test.
-    writeFileSync(join(work, 'js', 'main.js'), body, 'utf8');
-    return work;
-  }
-
-  it('PASSES on a patched app whose only Bluefy mention is a dead capability-only notice', () => {
-    // Connect gate already swapped for the beacio affordance; the surviving alert is
-    // a firmware-capability notice (mentions Bluefy but NOT "Web Bluetooth"/"Web BLE
-    // browser") that is dead on beacio — exactly the CLI predicate's excluded case.
-    const work = writeJs(
-      [
-        'function isIOS(){return /iPhone|iPad/.test(navigator.userAgent);}',
-        'if(/iPhone|iPad|iPod/i.test(navigator.userAgent)){',
-        '  /* beacio: route to the beacio install/enable onboarding */',
-        '}',
-        'if (fastWritesAvailable == false) {',
-        '  alert("Update the firmware first. On older iOS you may need Bluefy for this one-time step.");',
-        '}',
-        '',
-      ].join('\n'),
-    );
-    try {
-      expect(
-        checkPassesIn(work, noThirdPartyCheck()),
-        'capability-only Bluefy notice must NOT trip the connect-gate check (CLI passes it)',
-      ).toBe(true);
-    } finally {
-      rmSync(work, { recursive: true, force: true });
-    }
-  });
-
-  it('still FAILS on a live active-path connect-gate alert (the fix must not neuter the check)', () => {
-    const work = writeJs(
-      [
-        'function isIOS(){return /iPhone|iPad/.test(navigator.userAgent);}',
-        'if (isIOS()) {',
-        `  ${CONNECT_GATE_ALERT}`,
-        '}',
-        '',
-      ].join('\n'),
-    );
-    try {
-      expect(
-        checkPassesIn(work, noThirdPartyCheck()),
-        'a live connect-gate alert sending users to Bluefy must still fail the check',
-      ).toBe(false);
-    } finally {
-      rmSync(work, { recursive: true, force: true });
-    }
-  });
-});
-
-describe('verify-integration brownfield — ios_optional_services reads any iOS branch', () => {
-  const iosCheck = (): VerifyCheck => {
-    const out = runVerifyIntegration({ framework: 'html', mode: 'brownfield' } as never);
-    return out.checks.find((c) => c.id === 'ios_optional_services')!;
-  };
-
-  function passes(lines: string[]): boolean {
-    const work = mkdtempSync(join(tmpdir(), 'brownfield-ios-branch-'));
-    try {
-      mkdirSync(join(work, 'js'), { recursive: true });
-      writeFileSync(join(work, 'js', 'main.js'), lines.join('\n'), 'utf8');
-      return checkPassesIn(work, iosCheck());
-    } finally {
-      rmSync(work, { recursive: true, force: true });
-    }
-  }
-
-  it('PASSES on a patched `if (isIOS()) { … optionalServices … }` branch', () => {
-    expect(passes(['if (isIOS()) { options.filters = filters; options.optionalServices = services; }', ''])).toBe(true);
-  });
-
-  it('PASSES on a patched inline user-agent iOS branch', () => {
-    expect(
-      passes(['if (/iPhone|iPad|iPod/i.test(navigator.userAgent)) { options.optionalServices = services; }', '']),
-    ).toBe(true);
-  });
-
-  it('FAILS when only a non-iOS branch declares optionalServices', () => {
-    expect(
-      passes([
-        'if (isIOS()) { options.filters = filters; }',
-        'if (radios.length) { options.optionalServices = services; }',
-        'else { options.optionalServices = services; }',
-        '',
-      ]),
-    ).toBe(false);
-  });
-
-  it('FAILS when only a negated `if (!isIOS())` branch declares optionalServices', () => {
-    expect(
-      passes([
-        'if (!isIOS()) { options.filters = filters; options.optionalServices = services; }',
-        'else { options.filters = filters; options.acceptAllDevices = false; }',
-        '',
-      ]),
-    ).toBe(false);
-    expect(
-      passes(["if (platform !== 'ios') { options.optionalServices = services; }", '']),
-    ).toBe(false);
-    expect(
-      passes(['if (!/iPhone|iPad/.test(navigator.userAgent)) { options.optionalServices = services; }', '']),
-    ).toBe(false);
+  it('rejects invalid options and non-executable evidence', () => {
+    for (const source of [
+      "navigator.bluetooth.requestDevice({acceptAllDevices:true,filters:[{name:'x'}]});",
+      'navigator.bluetooth.requestDevice({filters:[]});',
+      'navigator.bluetooth.requestDevice({optionalServices:[0x180d]});',
+    ]) {expect(runVerifyIntegration({ source }).findings[0].code).toBe('invalid_options');}
+    for (const source of [
+      '// navigator.bluetooth.requestDevice({acceptAllDevices:true})',
+      'const hint = "navigator.bluetooth.requestDevice";',
+      '<script type="application/json">navigator.bluetooth.requestDevice({})</script>',
+    ]) {expect(runVerifyIntegration({ source }).findings[0].code).toBe('no_ble');}
   });
 });

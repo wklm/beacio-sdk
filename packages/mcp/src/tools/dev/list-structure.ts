@@ -1,6 +1,7 @@
-import * as fs from 'node:fs';
+import type { Dirent} from 'node:fs';
+import { existsSync, readFileSync, readdirSync, realpathSync } from 'node:fs';
 import * as path from 'node:path';
-import { type ToolDefinition } from '../_common.js';
+import type { ToolDefinition } from '../_common.js';
 
 interface ListStructureInput {
   rootPath?: string;
@@ -12,7 +13,7 @@ interface TreeNode {
   name: string;
   path: string;
   type: 'file' | 'directory';
-  children?: TreeNode[];
+  children?: Array<TreeNode>;
 }
 
 interface ListStructureOutput {
@@ -25,12 +26,12 @@ interface ListStructureOutput {
 
 const SKIP_DIRS = new Set(['node_modules', '.git', 'dist', 'DerivedData', '.next', 'build', '__pycache__']);
 
-function loadGitignore(dir: string): string[] {
-  const patterns: string[] = [];
+function loadGitignore(dir: string): Array<string> {
+  const patterns: Array<string> = [];
   const giPath = path.join(dir, '.gitignore');
-  if (fs.existsSync(giPath)) {
+  if (existsSync(giPath)) {
     try {
-      const lines = fs.readFileSync(giPath, 'utf-8').split('\n');
+      const lines = readFileSync(giPath, 'utf8').split('\n');
       for (const line of lines) {
         const trimmed = line.trim();
         if (trimmed && !trimmed.startsWith('#')) {
@@ -42,11 +43,11 @@ function loadGitignore(dir: string): string[] {
   return patterns;
 }
 
-function matchesGitignore(name: string, patterns: string[]): boolean {
+function matchesGitignore(name: string, patterns: Array<string>): boolean {
   for (const pattern of patterns) {
-    if (pattern === name) return true;
-    if (pattern.startsWith('*') && name.endsWith(pattern.slice(1))) return true;
-    if (pattern.endsWith('/') && pattern.slice(0, -1) === name) return true;
+    if (pattern === name) {return true;}
+    if (pattern.startsWith('*') && name.endsWith(pattern.slice(1))) {return true;}
+    if (pattern.endsWith('/') && pattern.slice(0, -1) === name) {return true;}
   }
   return false;
 }
@@ -55,7 +56,7 @@ function buildTree(
   dirPath: string,
   currentDepth: number,
   maxDepth: number,
-  gitignorePatterns: string[],
+  gitignorePatterns: Array<string>,
 ): { node: TreeNode; fileCount: number; dirCount: number } {
   const name = path.basename(dirPath);
   const node: TreeNode = {
@@ -71,26 +72,26 @@ function buildTree(
     return { node: { ...node, children: undefined }, fileCount: 0, dirCount: 0 };
   }
 
-  let entries: fs.Dirent[];
+  let entries: Array<Dirent>;
   try {
-    entries = fs.readdirSync(dirPath, { withFileTypes: true });
+    entries = readdirSync(dirPath, { withFileTypes: true });
   } catch {
     return { node: { ...node, children: undefined }, fileCount: 0, dirCount: 0 };
   }
 
   entries.sort((a, b) => {
-    if (a.isDirectory() !== b.isDirectory()) return a.isDirectory() ? -1 : 1;
+    if (a.isDirectory() !== b.isDirectory()) {return a.isDirectory() ? -1 : 1;}
     return a.name.localeCompare(b.name);
   });
 
   for (const entry of entries) {
     if (entry.name.startsWith('.') && entry.name !== '.env.example') {
-      if (entry.name === '.gitignore' && currentDepth === 0) continue;
+      if (entry.name === '.gitignore' && currentDepth === 0) {continue;}
       continue;
     }
-    if (entry.isSymbolicLink()) continue;
-    if (entry.isDirectory() && SKIP_DIRS.has(entry.name)) continue;
-    if (gitignorePatterns.length > 0 && matchesGitignore(entry.name, gitignorePatterns)) continue;
+    if (entry.isSymbolicLink()) {continue;}
+    if (entry.isDirectory() && SKIP_DIRS.has(entry.name)) {continue;}
+    if (gitignorePatterns.length > 0 && matchesGitignore(entry.name, gitignorePatterns)) {continue;}
 
     if (entry.isDirectory()) {
       const result = buildTree(
@@ -99,11 +100,11 @@ function buildTree(
         maxDepth,
         gitignorePatterns,
       );
-      node.children!.push(result.node);
+      (node.children ??= []).push(result.node);
       dirCount += 1 + result.dirCount;
       fileCount += result.fileCount;
     } else {
-      node.children!.push({
+      (node.children ??= []).push({
         name: entry.name,
         path: path.join(dirPath, entry.name),
         type: 'file',
@@ -124,12 +125,12 @@ export function runListStructure(input: ListStructureInput = {}): ListStructureO
     : process.cwd();
   const useGitignore = input.gitignore === true;
 
-  if (!fs.existsSync(rootPath)) {
+  if (!existsSync(rootPath)) {
     throw new Error(`Path does not exist: ${rootPath}`);
   }
 
-  const cwd = fs.realpathSync(process.cwd());
-  const resolved = fs.realpathSync(rootPath);
+  const cwd = realpathSync(process.cwd());
+  const resolved = realpathSync(rootPath);
   if (!resolved.startsWith(cwd + path.sep) && resolved !== cwd) {
     throw new Error('rootPath must be within the current working directory');
   }

@@ -1,217 +1,107 @@
-import installPlanData from '../data/install-plan.json' with { type: 'json' };
-import { docsUrl, ToolInputError, type ToolDefinition } from './_common.js';
-import {
-  FRAMEWORKS,
-  PACKAGE_MANAGERS,
-  type Framework,
-  type PackageManager,
-} from './install-plan.js';
-import { IOS_CONDITION_SOURCE, IOS_NEGATED_SOURCE } from './patch-existing-app.js';
+import type { BeacioPeripheralCharacteristicProperty } from '@beacio/core';
+import { z } from 'zod';
+import { docsUrl, ToolInputError } from './_common.js';
+import { FRAMEWORKS, INTENTS, PACKAGE_MANAGERS, validateStack } from './install-plan.js';
+import type { Intent } from './install-plan.js';
+import { analyzeSource, finding, findingSchema, MAX_SOURCE_SIZE, operation, recordFinding } from './source-analysis.js';
+import type { Analysis, Operation } from './source-analysis.js';
 
-type VerifyMode = 'greenfield' | 'brownfield';
+export const verifySchema = z.object({
+  framework: z.enum(FRAMEWORKS).optional(),
+  package_manager: z.enum(PACKAGE_MANAGERS).optional(),
+  mode: z.enum(['greenfield', 'brownfield']).optional().describe('Use brownfield for an existing app.'),
+  source: z.string().min(1).max(MAX_SOURCE_SIZE).optional().describe('Optional redacted JS, TS or HTML snippet. Omit for local CLI instructions. Keep user records, device identifiers, readings, keys and credentials out.'),
+  format: z.enum(['html', 'js', 'jsx', 'ts', 'tsx', 'vue', 'svelte']).optional(),
+  intent: z.enum(INTENTS).optional().describe('Optional capability to check separately from foreground support.'),
+});
 
-interface VerifyIntegrationInput {
-  framework: Framework;
-  package_manager?: PackageManager;
-  /**
-   * 'greenfield' (default): a freshly-scaffolded app — verifies deps/bootstrap/build/types/banner.
-   * 'brownfield': an ALREADY-WRITTEN Web Bluetooth app patched via beacio_patch_existing_app /
-   * `beacio migrate` — verifies the three brownfield invariants.
-   */
-  mode?: VerifyMode;
+function receipt<T extends 'central' | 'phone' | 'subscribed_central'>(receiver: T) {
+  return z.strictObject({ receiver: z.literal(receiver), evidence: z.literal('expected_bytes') });
 }
 
-export interface VerifyCheck {
-  /** Stable id an agent can branch on. */
-  id: string;
-  description: string;
-  /** Exact shell command the agent runs to evaluate this check. */
-  command: string;
-  /** What a passing result looks like — human- and machine-readable. */
-  expect: string;
-  /** Required checks gate "integration correct"; optional ones are advisory. */
-  required: boolean;
+const peripheralSchema = z.strictObject({
+  status: z.literal('not_run'),
+  when_requested: z.strictObject({
+    read: receipt('central'), write: receipt('phone'), writeWithoutResponse: receipt('phone'),
+    notify: receipt('subscribed_central'), indicate: receipt('subscribed_central'),
+  } satisfies Record<BeacioPeripheralCharacteristicProperty, z.ZodType>),
+  stop: z.strictObject({ exchange: z.string().min(1), peer: z.string().min(1), advertising: z.string().min(1) }),
+});
+
+/** A plan for a second device. No source check can establish a receipt. */
+export function peripheralChecks(intent: Intent | undefined, operations: ReadonlyArray<Operation>) {
+  if (intent !== 'peripheral' && !operations.includes('peripheral')) {return {};}
+  return {
+    peripheral_checks: {
+      status: 'not_run',
+      when_requested: {
+        read: { receiver: 'central', evidence: 'expected_bytes' },
+        write: { receiver: 'phone', evidence: 'expected_bytes' },
+        writeWithoutResponse: { receiver: 'phone', evidence: 'expected_bytes' },
+        notify: { receiver: 'subscribed_central', evidence: 'expected_bytes' },
+        indicate: { receiver: 'subscribed_central', evidence: 'expected_bytes' },
+      },
+      stop: {
+        exchange: 'Check the app stops new sends and ignores incoming commands even while a peer stays connected. Queued updates can remain.',
+        peer: 'Unsubscribe where applicable and disconnect the test central. Confirm the session ended on the central.',
+        advertising: 'Check the phone reports inactive. After disconnect, scan from the central for any remaining advertisements of the test service.',
+      },
+    } satisfies z.infer<typeof peripheralSchema>,
+  };
 }
 
-interface VerifyIntegrationOutput {
-  checks: VerifyCheck[];
-  pass_criteria: string;
-  source_url: string;
-}
+export const verifyOutput = z.object({
+  status: z.enum(['checklist', 'review', 'issues_found', 'static_only']),
+  operations: z.array(operation),
+  findings: z.array(findingSchema),
+  truncated: z.boolean().optional(),
+  checks: z.array(z.object({
+    id: z.string(), description: z.string(), command: z.string(), argv: z.array(z.string()), expect: z.string(), required: z.boolean(),
+  })),
+  peripheral_checks: peripheralSchema.optional(),
+  pass_criteria: z.string(),
+  source_url: z.url(),
+});
 
-type Bootstrap = { op: string; path: string; position?: string; insert: string };
-type Entry = { packages: string[]; dev_packages?: string[]; bootstrap: Bootstrap };
-const DATA = installPlanData as Record<Framework, Entry>;
-
-const DEP_LS: Record<PackageManager, (pkg: string) => string> = {
-  npm: (p) => `npm ls ${p}`,
-  pnpm: (p) => `pnpm ls ${p}`,
-  yarn: (p) => `yarn why ${p}`,
-  bun: (p) => `bun pm ls ${p}`,
-  cdn: () => '', // unused — cdn installs nothing
+const required: Record<Intent, Array<Operation>> = {
+  connect: ['central', 'sdk'], background: ['connection'], nearby: ['scan'], beacons: ['beacons'], alerts: ['notifications'],
+  peripheral: ['peripheral'], programs: ['programs'], 'lock-screen': ['central', 'sdk'],
 };
 
-const BUILD_CMD: Record<PackageManager, string> = {
-  npm: 'npm run build',
-  pnpm: 'pnpm build',
-  yarn: 'yarn build',
-  bun: 'bun run build',
-  cdn: 'npm run build',
+/** Use the same evidence for an MCP snippet and operations across a local project. */
+export function checkIntent(intent: Intent, operations: ReadonlyArray<Operation>) {
+  if (!required[intent].some(op => operations.includes(op))) {return finding('unsupported_role');}
+}
+
+export function runVerifyIntegration(input: z.infer<typeof verifySchema> = {}): z.infer<typeof verifyOutput> {
+  validateStack(input);
+  const { source, intent } = input;
+  if (intent !== undefined && !INTENTS.includes(intent)) {throw new ToolInputError('invalid_arguments', 'Choose a supported BLE intent.');}
+  const format = input.format ?? (source && /^\s*</.test(source) ? 'html' : 'js');
+  const report: Analysis = source ? analyzeSource(source, 'client.' + format) : { operations: [], findings: [], edits: [] };
+  const { operations, findings } = report;
+  if (source && !operations.length && !findings.length) {recordFinding(report, finding('no_ble'));}
+  const missing = source && intent ? checkIntent(intent, operations) : undefined;
+  if (missing) {recordFinding(report, missing);}
+  const argv = ['beacio', 'check', ...(input.mode === 'brownfield' ? ['--brownfield'] : []),
+    ...(intent ? ['--intent', intent] : []), '--json'];
+  return {
+    status: !source ? 'checklist' : findings.some(f => f.severity === 'error') ? 'issues_found' : findings.length ? 'review' : 'static_only',
+    operations, findings, ...(report.omitted ? { truncated: true } : {}),
+    checks: [{
+      id: 'local_source', command: argv.join(' '), argv, required: false,
+      description: 'Use the same installed @beacio/mcp release and run its beacio binary from the app root with argv.slice(1). Keep your existing build and tests.',
+      expect: 'Review unresolved dynamic options and verify each role. A package, import or setup banner alone cannot demonstrate a working BLE operation.',
+    }],
+    ...peripheralChecks(intent, operations),
+    pass_criteria: 'Static analysis cannot verify a device. Test the HTTPS site in Safari with beacio enabled. Confirm each requested operation, such as a live reading, an actual alert or the expected bytes on the receiving device. Discovery, subscription and local send results alone cannot prove delivery. Exercise cancellation, disconnect, return and Stop. Label simulated, blocked and verified features separately.',
+    source_url: docsUrl('/quickstart.md'),
+  };
+}
+
+export const verifyIntegrationTool = {
+  name: 'beacio_verify_integration',
+  title: 'Check a BLE web app before phone testing',
+  description: 'Return a local checklist or typed static findings for a redacted snippet. Check service grants and requested background or peripheral features. Does not read the repository, run commands or claim hardware verification.',
+  run: runVerifyIntegration,
 };
-
-/**
- * The BROWNFIELD checklist for an already-written Web Bluetooth app
- * patched via beacio_patch_existing_app / `beacio migrate`. Three REQUIRED checks, each
- * an exact shell command whose exit 0 == satisfied (so an agent asserts success with zero
- * eyeballing). They are written to PASS on the patched app and FAIL on the unpatched one:
- *
- *   1. ios_optional_services       — optionalServices declared INSIDE the iOS requestDevice
- *                                    branch braces (not merely somewhere in the file: the
- *                                    Android/desktop branches always have it).
- *   2. bootstrap_before_gate       — a beacio bootstrap <script src> tag (the canonical
- *                                    browser-auto.global.js, or a vendored beacio-core-auto.js)
- *                                    sits BEFORE the first app-entry <script src="js/…"> tag, so
- *                                    navigator.bluetooth is patched before the parse-time gate.
- *   3. no_third_party_browser_string — there is NO active-path alert("… Bluefy / Web BLE
- *                                    browser …") left (it was swapped for the beacio affordance).
- *
- * Paths default to the conventional static-app layout (index.html + js/main.js at the app
- * root). perl -0777 (slurp) is used for cross-newline position checks
- * and is present on macOS + Linux.
- */
-const BROWNFIELD_HTML_PATH = 'index.html';
-const BROWNFIELD_JS_PATH = 'js/main.js';
-
-function brownfieldChecklist(): VerifyIntegrationOutput {
-  const checks: VerifyCheck[] = [
-    {
-      id: 'ios_optional_services',
-      description:
-        'optionalServices is declared inside the iOS requestDevice branch (an if (…) { … } whose condition tests for iOS, e.g. if (isIOS()) { … }; a negated test such as if (!isIOS()) does not count), so iOS getPrimaryService() is permitted for every filtered service.',
-      command: `perl -0777 -ne 'exit(/\\bif\\s*\\((?=[^{};]*${IOS_CONDITION_SOURCE})(?![^{};]*${IOS_NEGATED_SOURCE})[^{};]*\\)\\s*\\{[^{}]*optionalServices/ ? 0 : 1)' ${BROWNFIELD_JS_PATH}`,
-      expect: 'Exit 0 — the iOS branch sets options.optionalServices. (Unpatched: exits 1.)',
-      required: true,
-    },
-    {
-      id: 'bootstrap_before_gate',
-      description:
-        'A beacio polyfill bootstrap <script src> tag appears in the entry HTML before the first app-entry script, so navigator.bluetooth is patched before the parse-time gate runs.',
-      command: `perl -0777 -ne 'my $b = /<script\\b[^>]*\\bsrc\\s*=\\s*["'"'"'][^"'"'"']*(?:browser-auto\\.global\\.js|beacio-core-auto\\.js)/i ? $-[0] : -1; my $g = /<script\\b[^>]*\\bsrc\\s*=\\s*["'"'"']js\\/(?!vendor\\/beacio)/i ? $-[0] : -1; exit(($b >= 0 && ($g < 0 || $b < $g)) ? 0 : 1)' ${BROWNFIELD_HTML_PATH}`,
-      expect:
-        'Exit 0 — the bootstrap tag is present and precedes the first app-entry script. (Unpatched: no bootstrap, exits 1.)',
-      required: true,
-    },
-    {
-      id: 'no_third_party_browser_string',
-      description:
-        'No active-path alert directing users to a third-party browser such as Bluefy or a Web BLE browser remains — it was swapped for the beacio install/enable affordance. Scoped to the connect gate (matches `hasThirdPartyBrowserMessage` in the CLI): a dead capability-only notice that merely mentions Bluefy (e.g. a "update firmware … use Bluefy" message guarded by a write-without-response capability check, off the active path on beacio) is NOT this gate and must not trip it — otherwise this surface would contradict `beacio check --brownfield` on the same patched app.',
-      command: `perl -0777 -ne 'exit(/alert\\(\\s*["'"'"'][^"'"'"']*(?:Web BLE browser|Web Bluetooth[^"'"'"']*Bluefy|Bluefy[^"'"'"']*Web Bluetooth)/ ? 1 : 0)' ${BROWNFIELD_JS_PATH}`,
-      expect: 'Exit 0 — no active-path third-party-browser alert present. (Unpatched: a live connect-gate alert sending users to Bluefy or a Web BLE browser exists, exits 1.)',
-      required: true,
-    },
-  ];
-  return {
-    checks,
-    pass_criteria:
-      'Brownfield integration is correct when every required=true check passes: the iOS branch declares optionalServices, the bootstrap loads before the parse-time gate, and no third-party-browser message remains on the active path. The live Safari extension is verified separately on a real iPhone (the end-user device step).',
-    source_url: docsUrl('/troubleshooting/extension-not-detected.md'),
-  };
-}
-
-/**
- * Return an agent-runnable verification checklist for a Beacio integration.
- * Scope = integration CORRECTNESS (deps, bootstrap, build, types, banner) — all
- * verifiable on the dev machine with zero human eyeballing. It deliberately does
- * NOT verify the live Safari extension on a device; that is the end-user step.
- */
-export function runVerifyIntegration(input: VerifyIntegrationInput): VerifyIntegrationOutput {
-  if (!FRAMEWORKS.includes(input.framework)) {
-    throw new ToolInputError(
-      `framework must be one of ${FRAMEWORKS.join(', ')}; got ${String(input.framework)}`,
-    );
-  }
-  const pm: PackageManager = input.package_manager ?? 'npm';
-  if (!PACKAGE_MANAGERS.includes(pm)) {
-    throw new ToolInputError(
-      `package_manager must be one of ${PACKAGE_MANAGERS.join(', ')}; got ${String(pm)}`,
-    );
-  }
-
-  if (input.mode === 'brownfield') {
-    return brownfieldChecklist();
-  }
-
-  const entry = DATA[input.framework];
-  const usesCdn = input.framework === 'html' || pm === 'cdn';
-  const checks: VerifyCheck[] = [];
-
-  // 1. Dependency installed (npm-managed frameworks only; CDN installs nothing).
-  if (!usesCdn && entry.packages.length > 0) {
-    checks.push({
-      id: 'dep_installed',
-      description: 'The Beacio polyfill package is installed in the project.',
-      command: DEP_LS[pm](entry.packages[0]),
-      expect: 'Command exits 0 and resolves a version for the package.',
-      required: true,
-    });
-  }
-
-  // 2. Polyfill bootstrap present in the entry point.
-  const needle = usesCdn ? 'cdn.beacio.com' : '@beacio/core/auto';
-  checks.push({
-    id: 'auto_import_present',
-    description:
-      'The polyfill bootstrap is wired into the entry point so navigator.bluetooth mounts before app code runs.',
-    command: `grep -RF "${needle}" ${entry.bootstrap.path}`,
-    expect: 'At least one match — the bootstrap is present in the entry file.',
-    required: true,
-  });
-
-  // 3. Project builds with the polyfill wired in.
-  if (!usesCdn) {
-    checks.push({
-      id: 'build_passes',
-      description: 'The project builds with the polyfill wired in.',
-      command: BUILD_CMD[pm],
-      expect: 'Build exits 0.',
-      required: true,
-    });
-  }
-
-  // 4. TypeScript resolves Web Bluetooth DOM types (skipped for plain HTML).
-  if (input.framework !== 'html') {
-    checks.push({
-      id: 'types_resolve',
-      description: 'TypeScript resolves navigator.bluetooth / BluetoothRemoteGATT* types.',
-      command: 'npx tsc --noEmit',
-      expect: 'No type errors referencing navigator.bluetooth or Bluetooth* DOM types.',
-      required: false,
-    });
-  }
-
-  // 5. Onboarding banner wired (advisory until the default banner config ships).
-  checks.push({
-    id: 'banner_wired',
-    description:
-      'The extension-detection / install banner is mounted so end-users without the extension are guided to enable it.',
-    command: 'grep -RF "@beacio/core/detect" .',
-    expect: 'At least one match — the @beacio/core/detect banner surface is wired (recommended).',
-    required: false,
-  });
-
-  return {
-    checks,
-    pass_criteria:
-      'Integration is correct when every required=true check passes. The live Safari extension is verified separately on a real iPhone (out of scope here — that is the end-user device step).',
-    source_url: docsUrl('/troubleshooting/extension-not-detected.md'),
-  };
-}
-
-export const verifyIntegrationTool: ToolDefinition<VerifyIntegrationInput, VerifyIntegrationOutput> =
-  {
-    name: 'beacio_verify_integration',
-    title: 'Beacio verify integration',
-    description:
-      'Return an agent-runnable checklist (exact shell commands + pass criteria) to confirm a Beacio integration is correct: dependency installed, polyfill bootstrap wired into the entry point, project builds, TypeScript types resolve, and the onboarding banner mounted. Lets an agent assert success with zero human eyeballing. Does NOT verify the on-device Safari extension (that is the end-user device step).',
-    run: (input) => runVerifyIntegration(input),
-  };

@@ -1,19 +1,20 @@
 import detectData from '../data/detect.json' with { type: 'json' };
-import { docsUrl, type ToolDefinition } from './_common.js';
+import { docsUrl } from './_common.js';
+import type { ToolDefinition } from './_common.js';
 
-interface DetectIOSSupportInput {}
+type DetectIOSSupportInput = object
 
 interface DetectIOSSupportOutput {
   detection_snippet: string;
   global_name: 'window.beacioIOS';
-  notes: string[];
+  notes: Array<string>;
   source_url: string;
 }
 
 const DATA = detectData as {
   detection_snippet: string;
   global_name: 'window.beacioIOS';
-  notes: string[];
+  notes: Array<string>;
 };
 
 export function runDetectIOSSupport(_input: DetectIOSSupportInput = {}): DetectIOSSupportOutput {
@@ -29,6 +30,6 @@ export const detectIOSSupportTool: ToolDefinition<DetectIOSSupportInput, DetectI
   name: 'beacio_detect_ios_support',
   title: 'Detect Beacio support on iOS Safari',
   description:
-    'Return a runtime detection snippet for navigator.bluetooth and window.beacioIOS, plus notes covering every way the detection can go wrong on iPhone Safari.',
+    'Return a runtime detection snippet for navigator.bluetooth and window.beacioIOS, plus notes covering setup and activation in Safari on iPhone and iPad.',
   run: runDetectIOSSupport,
 };

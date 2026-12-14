@@ -1,20 +1,21 @@
-import { describe, expect, it, jest } from '@jest/globals';
+import type { Mock } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { BatteryProfile } from '../../src/profiles/battery';
 import type { BeacioDevice } from '../../src/index';
 
-function makeDataView(bytes: number[]): DataView {
+function makeDataView(bytes: Array<number>): DataView {
   return new DataView(new Uint8Array(bytes).buffer);
 }
 
 function createMockDevice(readResult: DataView): BeacioDevice {
   return {
-    connect: jest.fn(async () => undefined),
-    read: jest.fn(async () => readResult),
-    write: jest.fn(async () => undefined),
-    writeWithoutResponse: jest.fn(async () => undefined),
-    subscribe: jest.fn(() => jest.fn()),
-    getWriteLimits: jest.fn(async () => ({ withResponse: 512, withoutResponse: 512 })),
-    getMtu: jest.fn(async () => 23),
+    connect: vi.fn(async () => undefined),
+    read: vi.fn(async () => readResult),
+    write: vi.fn(async () => undefined),
+    writeWithoutResponse: vi.fn(async () => undefined),
+    subscribe: vi.fn(() => vi.fn()),
+    getWriteLimits: vi.fn(async () => ({ withResponse: 512, withoutResponse: 512 })),
+    getMtu: vi.fn(async () => 23),
   } as unknown as BeacioDevice;
 }
 
@@ -69,7 +70,7 @@ describe('BatteryProfile', () => {
     it('subscribes to battery_level notifications', () => {
       const device = createMockDevice(makeDataView([0]));
       const battery = new BatteryProfile(device);
-      const callback = jest.fn();
+      const callback = vi.fn();
       battery.onLevelChange(callback);
       expect(device.subscribe).toHaveBeenCalledWith(
         'battery_service',
@@ -78,24 +79,25 @@ describe('BatteryProfile', () => {
       );
     });
 
-    it('returns an unsubscribe function', () => {
-      const mockUnsub = jest.fn();
+    it('the unsubscribe returned by onLevelChange invokes the underlying unsubscribe once', () => {
+      const mockUnsub = vi.fn();
       const device = {
         ...createMockDevice(makeDataView([0])),
-        subscribe: jest.fn(() => mockUnsub),
+        subscribe: vi.fn(() => mockUnsub),
       } as unknown as BeacioDevice;
       const battery = new BatteryProfile(device);
-      const unsub = battery.onLevelChange(jest.fn());
-      expect(typeof unsub).toBe('function');
+      const unsub = battery.onLevelChange(vi.fn());
+      unsub();
+      expect(mockUnsub).toHaveBeenCalledTimes(1);
     });
 
     it('parses notification DataView and forwards level to callback', () => {
       const device = createMockDevice(makeDataView([0]));
       const battery = new BatteryProfile(device);
-      const callback = jest.fn();
+      const callback = vi.fn();
       battery.onLevelChange(callback);
 
-      const subscribeCall = (device.subscribe as jest.Mock).mock.calls[0];
+      const subscribeCall = (device.subscribe as Mock).mock.calls[0];
       const internalCb = subscribeCall[2] as (value: DataView) => void;
       internalCb(makeDataView([73]));
       expect(callback).toHaveBeenCalledWith(73);
@@ -104,13 +106,13 @@ describe('BatteryProfile', () => {
 
   describe('stop', () => {
     it('cleans up subscriptions on stop', () => {
-      const mockUnsub = jest.fn();
+      const mockUnsub = vi.fn();
       const device = {
         ...createMockDevice(makeDataView([0])),
-        subscribe: jest.fn(() => mockUnsub),
+        subscribe: vi.fn(() => mockUnsub),
       } as unknown as BeacioDevice;
       const battery = new BatteryProfile(device);
-      battery.onLevelChange(jest.fn());
+      battery.onLevelChange(vi.fn());
       battery.stop();
       expect(mockUnsub).toHaveBeenCalledTimes(1);
     });

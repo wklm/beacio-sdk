@@ -1,38 +1,5 @@
-import { describe, expect, it } from '@jest/globals';
-import { percent, clampPercent } from '../src/units';
-import { BeacioError } from '../src/errors';
-
-describe('percent (strict smart-constructor)', () => {
-  it('accepts in-range integer boundaries and a mid value', () => {
-    expect(percent(0)).toBe(0);
-    expect(percent(50)).toBe(50);
-    expect(percent(100)).toBe(100);
-  });
-
-  it('throws a typed BeacioError (INVALID_PARAMETER) below 0', () => {
-    let thrown: unknown;
-    try {
-      percent(-1);
-    } catch (e) {
-      thrown = e;
-    }
-    expect(thrown).toBeInstanceOf(BeacioError);
-    expect((thrown as BeacioError).code).toBe('INVALID_PARAMETER');
-  });
-
-  it('throws above 100', () => {
-    expect(() => percent(101)).toThrow(BeacioError);
-    expect(() => percent(101)).toThrow(/0\.\.100/);
-  });
-
-  it('throws on a non-integer', () => {
-    expect(() => percent(1.5)).toThrow(BeacioError);
-  });
-
-  it('throws on NaN', () => {
-    expect(() => percent(Number.NaN)).toThrow(BeacioError);
-  });
-});
+import { describe, expect, it } from 'vitest';
+import { clampPercent } from '../src/units';
 
 describe('clampPercent (lenient smart-constructor)', () => {
   it('passes an in-range value through unchanged', () => {
@@ -64,7 +31,7 @@ describe('clampPercent (lenient smart-constructor)', () => {
 
   it('never throws', () => {
     expect(() => clampPercent(-1)).not.toThrow();
-    expect(() => clampPercent(99999)).not.toThrow();
+    expect(() => clampPercent(99_999)).not.toThrow();
     expect(() => clampPercent(Number.NaN)).not.toThrow();
   });
 });

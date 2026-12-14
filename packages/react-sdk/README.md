@@ -7,7 +7,9 @@
 [![npm version](https://img.shields.io/npm/v/@beacio/react.svg)](https://www.npmjs.com/package/@beacio/react)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.0+-blue.svg)](https://www.typescriptlang.org/)
 
-React hooks and components for Web Bluetooth. Works with the beacio Safari Extension for iOS support.
+React hooks and components for Web Bluetooth. Safari has no built-in Web Bluetooth. The free **beacio Safari extension** provides `navigator.bluetooth` on iPhone and iPad. Existing Web Bluetooth apps can work with no code changes. The SDK is optional. Keep native support on other platforms and preserve the user's framework, visual design and BLE protocol.
+
+For a plain React app see the [SDK-free example](https://beacio.com/docs-md/quickstart-react.md).
 
 ## Installation
 
@@ -15,48 +17,39 @@ React hooks and components for Web Bluetooth. Works with the beacio Safari Exten
 npm install @beacio/react @beacio/core
 ```
 
-Add the polyfill import to your app entry file:
-
-```tsx
-import '@beacio/core/auto';
-```
-
 ## Quick Start
 
-```tsx
-import { BeacioProvider, useBluetooth, useDevice } from '@beacio/react';
-import type { BeacioDevice } from '@beacio/core';
+In a browser component, mount the provider above hooks. Trigger the chooser from a tap. Do not hide Connect if an availability query returns false. Approval can happen on that first tap.
 
-function App() {
+```tsx
+import { BeacioProvider, useConnection } from '@beacio/react';
+
+function Band() {
+  const { connect, disconnect, device, status, isConnected, error } = useConnection({
+    filters: [{ services: ['heart_rate'] }],
+  });
+  const pending = status === 'requesting' || status === 'connecting';
   return (
-    <BeacioProvider>
-      <HeartRateMonitor />
-    </BeacioProvider>
+    <section>
+      {!isConnected && <button type="button" disabled={pending}
+        onClick={() => void connect()}>Connect band</button>}
+      {device && <button type="button" onClick={disconnect}>Disconnect</button>}
+      <p role="status">{error?.suggestion ?? (isConnected ? 'Connected' : status)}</p>
+      <a href="https://beacio.com/setup" rel="noreferrer">Safari setup</a>
+    </section>
   );
 }
 
-function HeartRateMonitor() {
-  const { requestDevice } = useBluetooth();
-  const [device, setDevice] = useState<BeacioDevice | null>(null);
-  const { isConnected, connect, disconnect } = useDevice(device, { autoReconnect: true });
-
-  const handlePair = async () => {
-    // Must be called from a user gesture (button click)
-    const d = await requestDevice({ filters: [{ services: ['heart_rate'] }] });
-    if (d) setDevice(d);
-  };
-
-  return (
-    <div>
-      {!device && <button onClick={handlePair}>Pair</button>}
-      {device && !isConnected && <button onClick={connect}>Connect</button>}
-      {isConnected && <button onClick={disconnect}>Disconnect</button>}
-    </div>
-  );
+export default function App() {
+  return <BeacioProvider><Band /></BeacioProvider>;
 }
 ```
 
+The hook's device is a `BeacioDevice`. For notifications use its `subscribeAsync` method or the hooks below. Clean up when the device changes or the component unmounts. No side-effect import is required.
+
 ## Hooks
+
+Use hook snippets inside a component under the provider. Run actions from event handlers. Handle a null device or a failed operation before continuing.
 
 ### `useBluetooth()`
 
@@ -76,6 +69,8 @@ const {
   error,
 } = useBluetooth();
 ```
+
+Background sync and peripheral mode need a website pass: see https://beacio.com/docs#registered-websites.
 
 ### `useDevice(device, options?)`
 
@@ -124,17 +119,12 @@ const {
   error,
 } = useCharacteristic(device, 'heart_rate', 'heart_rate_measurement');
 
-// Read a value
-const data = await read();
-
-// Write a value
-await write(new Uint8Array([0x01, 0x02]));
-
-// Subscribe to notifications
-await subscribe((value) => {
-  console.log('Heart rate:', value.getUint8(1));
-});
+// Heart Rate Measurement supports notifications. Use a documented
+// readable or writable characteristic for other operations.
+const begin = () => subscribe(handleReading); // use as a button handler
 ```
+
+Use the [packet checks](https://beacio.com/examples-md/heart-rate.md) in `handleReading`. Explicitly confirm actuator writes for the selected device and session and critical writes individually.
 
 ### `useNotifications(device, service, characteristic, options?)`
 
@@ -157,27 +147,44 @@ const {
 });
 ```
 
+The history timestamp marks delivery to the callback. For a timeline that can include delayed values, use the [raw event time and gap example](https://beacio.com/examples-md/heart-rate.md). Keep health data local.
+
 ### `useScan()`
 
-Scan for nearby BLE devices.
+Scan for nearby BLE advertisements in the foreground on supporting browsers. Call `start` directly from a tap. Stop on request and when the page is hidden. A provider owns one pending or live scan. Stop also cancels a pending request, though the browser may keep the permission sheet open.
 
 ```tsx
+import { useEffect } from 'react';
 import { useScan } from '@beacio/react';
 
-const {
-  scanState,  // 'idle' | 'scanning' | 'stopped'
-  devices,    // BeacioDevice[]
-  start,      // (options?: ScanOptions) => Promise<void>
-  stop,
-  clear,
-  error,
-} = useScan();
+function Nearby() {
+  const { scanState, devices, start, stop, error } = useScan();
+  const scanning = scanState === 'scanning';
+  const message = error?.code === 'PERMISSION_DENIED'
+    ? 'Tap Scan nearby and allow Bluetooth access.'
+    : error?.suggestion ?? scanState;
+  useEffect(() => {
+    const hide = () => { if (document.hidden && scanning) stop(); };
+    document.addEventListener('visibilitychange', hide);
+    return () => document.removeEventListener('visibilitychange', hide);
+  }, [scanning, stop]);
 
-await start({
-  filters: [{ namePrefix: 'Device' }],
-  keepRepeatedDevices: true,
-});
+  return (
+    <section>
+      <button type="button" disabled={scanning}
+        onClick={() => void start({ acceptAllAdvertisements: true })}>Scan nearby</button>
+      <button type="button" disabled={!scanning} onClick={stop}>Stop</button>
+      <p role="status">{message} · {devices.length} devices</p>
+    </section>
+  );
+}
 ```
+
+### `useBackgroundSync()`
+
+Use the [iOS extras](https://beacio.com/docs-md/premium.md) for a background connection, an alert when a value changes or a nearby beacon. Check `isSupported`, verify the website pass and running companion, and request permission for alerts. Inspect `list()` and check for errors first. A connection registration can preserve an older program.
+
+The hook exposes `requestBackgroundConnection`, `registerCharacteristicNotifications` and `registerBeaconScanning`. A failed operation can return null. Check `error`. Save the handle ID, target and purpose locally, then offer Stop with the matching handle's `unregister()`. Check the list again to confirm removal. The page can close while the registration remains active.
 
 ## Components
 
@@ -189,7 +196,7 @@ Required context provider. Optionally accepts a pre-configured `beacio` instance
 import { BeacioProvider } from '@beacio/react';
 
 // Auto-creates beacio instance
-<BeacioProvider config={{ apiKey: 'wbl_xxxxx', operatorName: 'MyApp' }}>
+<BeacioProvider config={{ installPrompt: true, operatorName: 'MyApp' }}>
   <App />
 </BeacioProvider>
 
@@ -199,9 +206,24 @@ import { BeacioProvider } from '@beacio/react';
 </BeacioProvider>
 ```
 
+Use a guided install banner only on a public route with a shareable URL. On activation the banner can save or copy the complete URL and pass it to the setup page. For a private path, query or fragment show a plain [setup link](https://beacio.com/setup) with `rel="noreferrer"` and ask the user to return manually.
+
+Config options
+
+| Option | Type | Default | Description |
+|---|---|---|---|
+| `installPrompt` | `boolean` | `false` | Shows the iOS Safari install prompt when the extension is missing. |
+| `operatorName` | `string` | — | Your app's name, shown in the install prompt. |
+| `startOnboardingUrl` | `string` | beacio setup flow | The prompt's setup link. |
+| `appStoreUrl` | `string` | beacio App Store listing | The prompt's App Store link. |
+
+Passing a different `ble` instance later starts over for that instance: the old instance's scan is
+stopped, and `devices`, `isScanning`, `isAvailable`, `isLoading` and `error` (and `useScan()`'s state)
+describe only the new one. Calls still in flight on the old instance are dropped when they settle.
+
 ### `<DeviceScanner>`
 
-Device selection UI with scan controls.
+List nearby advertisements. Selecting an advertisement does not grant GATT access. For a connection, use `useConnection` or `requestDevice` from a tap and include the services your app needs.
 
 ```tsx
 import { DeviceScanner } from '@beacio/react';
@@ -209,7 +231,7 @@ import { DeviceScanner } from '@beacio/react';
 <DeviceScanner
   filters={[{ services: ['heart_rate'] }]}
   onDeviceSelected={(device) => setDevice(device)}
-  autoConnect
+  autoConnect={false}
   maxDevices={10}
   scanDuration={30000}
 />
@@ -256,65 +278,7 @@ Wrap your app with `<BeacioProvider>` (see Quick Start), then replace direct
 subscription lifecycle and clean up automatically on unmount, so manual
 `gattserverdisconnected` listeners and teardown code can be deleted.
 
-### Before (vanilla)
-
-```javascript
-navigator.bluetooth.requestDevice({
-  filters: [{ services: ['heart_rate'] }]
-})
-.then(device => device.gatt.connect())
-.then(server => server.getPrimaryService('heart_rate'))
-.then(service => service.getCharacteristic('heart_rate_measurement'))
-.then(characteristic => {
-  characteristic.addEventListener('characteristicvaluechanged', (event) => {
-    console.log('Heart Rate:', event.target.value.getUint8(1));
-  });
-  return characteristic.startNotifications();
-})
-.catch(error => console.error('Error:', error));
-```
-
-### After (@beacio/react)
-
-```tsx
-import { useBluetooth, useDevice, useNotifications } from '@beacio/react';
-import type { BeacioDevice } from '@beacio/react';
-
-function HeartRateMonitor() {
-  const { requestDevice } = useBluetooth();
-  const [device, setDevice] = useState<BeacioDevice | null>(null);
-  const { connect } = useDevice(device);
-  const { value, subscribe } = useNotifications(
-    device,
-    'heart_rate',
-    'heart_rate_measurement',
-  );
-
-  const handleConnect = async () => {
-    try {
-      const paired = await requestDevice({
-        filters: [{ services: ['heart_rate'] }]
-      });
-      if (paired) {
-        setDevice(paired);
-        await connect();
-        await subscribe();
-      }
-    } catch (error) {
-      console.error('Error:', error);
-    }
-  };
-
-  const heartRate = value ? value.getUint8(1) : 0;
-
-  return (
-    <div>
-      <button onClick={handleConnect}>Connect</button>
-      {heartRate > 0 && <div>Heart Rate: {heartRate} BPM</div>}
-    </div>
-  );
-}
-```
+Keep working native Web Bluetooth code when you prefer. With hooks, call `connect` from a tap and react to the connected state. Never chain `device.gatt.connect()` onto a hook's wrapper. Compare the [native example](https://beacio.com/examples-md/heart-rate.md) and [typed component](#quick-start).
 
 ### Migration map
 
@@ -323,7 +287,7 @@ function HeartRateMonitor() {
 | `navigator.bluetooth.requestDevice(options)` | `useBluetooth().requestDevice(options)` |
 | `navigator.bluetooth.getDevices()` | `useBluetooth().getDevices()` |
 | `device.gatt.connect()` / `.disconnect()` | `useDevice(device).connect()` / `.disconnect()` |
-| `gattserverdisconnected` listener + manual retry | `useDevice(device, { autoReconnect: true })` |
+| `gattserverdisconnected` listener + manual retry | `useDevice(device)` and `connect()` on the next tap |
 | `server.getPrimaryServices()` | `useDevice(device).services` |
 | `characteristic.readValue()` | `useCharacteristic(...).read()` |
 | `characteristic.writeValue(data)` | `useCharacteristic(...).write(data)` |
@@ -343,11 +307,7 @@ Migration gotchas:
 
 ## Browser Support
 
-| Browser | Support | Notes |
-|---------|---------|-------|
-| Safari iOS | Full | Requires beacio Extension |
-| Chrome 56+ | Full | Native Web Bluetooth |
-| Edge 79+ | Full | Native Web Bluetooth |
+In Safari on iPhone or iPad, use the beacio extension. Chrome on Android and supported desktop browsers can provide standard Web Bluetooth. Check methods individually, including foreground scanning and [iOS background and peripheral features](https://beacio.com/docs-md/premium.md).
 
 ## Publishing (maintainers)
 
@@ -357,7 +317,7 @@ The tarball ships only `dist/`, `README.md`, `CHANGELOG.md`, `AGENTS.md` and
 `LICENSE` (see `files` in `package.json`).
 
 ```bash
-npm run build          # tsup: ESM + CJS + type declarations
+npm run build          # tsdown: ESM + CJS + native type declarations
 npm pack --dry-run     # verify tarball contents
 npm publish --access public            # production release
 npm publish --access public --tag beta # prerelease

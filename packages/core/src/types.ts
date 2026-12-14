@@ -38,7 +38,7 @@ export interface BeacioOptions {
    * `acceptAllDevices`) — it only declares post-connection GATT access intent.
    * Sentinel: `[]` (none).
    */
-  defaultOptionalServices: string[];
+  defaultOptionalServices: Array<string>;
 }
 
 /**
@@ -54,456 +54,8 @@ export const DEFAULT_BEACIO_OPTIONS: BeacioOptions = {
   defaultOptionalServices: [],
 };
 
-/**
- * Declarative native periodic-write keep-warm request.
- *
- * Poll-driven devices emit no unsolicited notifications —
- * their telemetry only advances because the page writes a status-request frame
- * every ~500 ms. A backgrounded Safari tab issues no writes, so the session goes
- * stale. Declaring this lets the native iOS side re-issue the frame on a
- * **best-effort, battery-safe CLAMPED cadence** while it holds the connection in
- * the background, then route the reply through the same condition pipeline as a
- * pushed notification. The page only DECLARES intent — the cadence floor and
- * frame interpretation live in the native layer (a BLE invariant).
- */
-export interface PeriodicWriteOptions {
-  /** GATT service UUID owning the writable control characteristic. Accepts names, 4/8-hex, or full 128-bit UUIDs. */
-  serviceUUID: BluetoothServiceUUID;
-  /** Writable characteristic the keep-warm frame is written to. Accepts names, 4/8-hex, or full 128-bit UUIDs. */
-  characteristicUUID: BluetoothCharacteristicUUID;
-  /** Exact bytes to write each tick (e.g. the device's status-request command). An empty array is a no-op. */
-  payload: number[];
-  /**
-   * Requested interval in milliseconds. NOTE: the native side clamps any
-   * sub-floor value UP to a battery-safe minimum and only polls within the
-   * granted iOS background window, so the page's foreground cadence (e.g. 500 ms)
-   * is **never guaranteed** in the background — this is a best-effort poll, not a
-   * real-time loop.
-   */
-  intervalMs: number;
-}
-
-/** Options for registering a background keep-alive connection. */
-export interface BackgroundConnectionOptions {
-  /** Unique identifier of the device to maintain a background connection to (from `BeacioDevice.id`). */
-  deviceId: string;
-  /**
-   * Optional native periodic-write keep-warm poll. Omit to hold the
-   * connection passively (the native side relays only values the device pushes).
-   * Supply it for poll-driven devices so telemetry keeps advancing while Safari
-   * is backgrounded, on a clamped best-effort cadence (see {@link PeriodicWriteOptions}).
-   */
-  periodicWrite?: PeriodicWriteOptions;
-}
-
-/**
- * Notification permission state, mirroring the Notification API.
- *
- * - `'granted'` -- User has allowed notifications
- * - `'denied'` -- User has blocked notifications
- * - `'prompt'` -- User has not yet been asked
- */
-export type NotificationPermissionState = 'granted' | 'denied' | 'prompt';
-
-/**
- * Template for iOS notifications delivered by background sync.
- * Supports placeholder interpolation: `{{value.utf8}}`, `{{value.hex}}`, `{{deviceName}}`, `{{timestamp}}`.
- */
-export interface NotificationTemplate {
-  /** Notification title. Supports `{{placeholder}}` interpolation. */
-  title: string;
-  /** Notification body text. Supports `{{placeholder}}` interpolation. */
-  body: string;
-  /** Deep-link URL opened when the user taps the notification. */
-  url?: string;
-  /** Play the default notification sound. Defaults to true when omitted. */
-  sound?: boolean;
-}
-
-/** Configuration for an interactive reply action on a notification. */
-export interface ReplyActionConfig {
-  /** Button label shown in the notification (e.g. "Reply", "Send Command"). */
-  actionTitle: string;
-  /** Placeholder text in the reply text field. */
-  placeholder?: string;
-}
-
-/**
- * Decoder format applied to raw characteristic bytes before evaluating a {@link NotificationCondition}.
- * Determines how the raw `DataView` bytes are interpreted as a numeric value.
- */
-export type ConditionDecoder = 'uint8' | 'int16be' | 'int16le' | 'int32be' | 'float32le' | 'float32be';
-
-/**
- * Comparison operator for evaluating whether a characteristic value should trigger a notification.
- *
- * - `'changed'` -- Fire when the decoded value differs from the previous reading
- * - `'always'` -- Fire on every characteristic update regardless of value
- * - Numeric operators compare the decoded value against {@link NotificationCondition.threshold}
- */
-export type ConditionOperator = 'gt' | 'lt' | 'gte' | 'lte' | 'eq' | 'neq' | 'changed' | 'always';
-
-/** Condition that must be met for a background characteristic notification to fire. */
-export type NotificationCondition = {
-  /** How to decode the raw characteristic bytes into a number. */
-  decode: ConditionDecoder;
-  /**
-   * Byte offset into the characteristic value where the scalar is decoded.
-   * Defaults to `0`. Lets a condition read past the start of a vendor frame —
-   * e.g. a vendor status reply that carries a flags byte after a fixed-size
-   * header.
-   */
-  byteOffset?: number;
-  /**
-   * Optional bitwise-AND mask applied to the decoded **integer** before the
-   * comparison, to isolate a single status bit in a packed flags byte. For
-   * example, `{ decode: 'uint8', byteOffset: 3, mask: 0x08, operator: 'eq',
-   * threshold: 8 }` fires when bit 3 of byte 3 is set.
-   * Ignored for the `float32*` decoders.
-   */
-  mask?: number;
-  /**
-   * Optional multiplier applied to the decoded value before the comparison, so
-   * a raw integer can be compared in engineering units (e.g. a uint16 that is
-   * `÷10 = °C` uses `scale: 0.1`, letting `threshold` be a real temperature).
-   */
-  scale?: number;
-} & (
-  {
-    /** Comparison operator for edge-triggered notifications that do not compare against a fixed threshold. */
-    operator: 'changed' | 'always';
-  } | {
-    /** Comparison operator to evaluate against `threshold`. */
-    operator: Exclude<ConditionOperator, 'changed' | 'always'>;
-    /** Reference value for numeric comparison operators. */
-    threshold: number;
-  }
-);
-
-/**
- * Options for registering background characteristic notifications.
- * When the condition is met, an iOS notification is delivered using the template.
- */
-export interface CharacteristicNotificationOptions {
-  /** Device identifier (from `BeacioDevice.id`). */
-  deviceId: string;
-  /** GATT service UUID containing the characteristic. Accepts names, 4/8-hex, or full 128-bit UUIDs. */
-  serviceUUID: BluetoothServiceUUID;
-  /** GATT characteristic UUID to monitor. Accepts names, 4/8-hex, or full 128-bit UUIDs. */
-  characteristicUUID: BluetoothCharacteristicUUID;
-  /** Notification content template with placeholder support. */
-  template: NotificationTemplate;
-  /** Condition that must be satisfied for the notification to fire. */
-  condition: NotificationCondition;
-  /** Optional interactive reply action attached to the notification. */
-  replyAction?: ReplyActionConfig;
-  /** Minimum seconds between consecutive notifications for this registration. Prevents notification spam. */
-  cooldownSeconds?: number;
-}
-
-/** Filter criteria for beacon scanning. Multiple filters are OR-combined. */
-export interface BeaconScanFilter {
-  /** Service UUIDs to match in advertisement data. */
-  services?: BluetoothServiceUUID[];
-  /** Match devices whose name starts with this prefix (case-sensitive). */
-  namePrefix?: string;
-}
-
-/** Options for registering a background beacon scan that delivers iOS notifications on discovery. */
-export interface BeaconScanningOptions {
-  /** One or more filters to match against BLE advertisements. Filters are OR-combined. */
-  filters: BeaconScanFilter[];
-  /** Minimum seconds between consecutive beacon notifications. Prevents notification spam. */
-  cooldownSeconds?: number;
-  /** Notification content template delivered when a matching beacon is found. */
-  template: NotificationTemplate;
-}
-
-/**
- * Discriminator for background sync registration types.
- *
- * - `'connection'` -- Keep-alive device connection
- * - `'characteristic-notification'` -- Characteristic value monitoring with iOS notifications
- * - `'beacon-scan'` -- BLE advertisement scanning with iOS notifications
- */
-export type BackgroundRegistrationType =
-  | 'connection'
-  | 'characteristic-notification'
-  | 'beacon-scan';
-
-/** Handle for an active background sync registration. Use to update or cancel the registration. */
-export interface BackgroundRegistration {
-  /** Unique identifier for this registration. */
-  readonly id: string;
-  /** The kind of background operation this registration represents. */
-  readonly type: BackgroundRegistrationType;
-  /** Unix timestamp (ms) when the registration was created. */
-  readonly createdAt: number;
-  /** Unix timestamp (ms) of the last time this registration triggered a notification. */
-  readonly lastTriggeredAt?: number;
-  /** Cancel this registration and stop the background operation. */
-  unregister(): Promise<void>;
-  /** Update the notification template for this registration. */
-  update(template: Partial<NotificationTemplate>): Promise<void>;
-}
-
-/**
- * Background sync API for maintaining BLE connections and delivering iOS notifications
- * when Safari is not in the foreground.
- *
- * Access via `ble.backgroundSync`. Requires the companion app to be running in IPC relay mode.
- * Falls back to a stub that throws `BLUETOOTH_UNAVAILABLE` when Bluetooth is unavailable
- * or `GATT_OPERATION_FAILED` when the extension runtime is missing.
- */
-export interface BeacioBackgroundSync {
-  /** Request iOS notification permission. Must be granted before registering notification-based syncs. */
-  requestPermission(): Promise<NotificationPermissionState>;
-  /** Register a keep-alive background connection to a device. */
-  requestBackgroundConnection(options: BackgroundConnectionOptions): Promise<BackgroundRegistration>;
-  /** Register characteristic monitoring with iOS notification delivery. */
-  registerCharacteristicNotifications(options: CharacteristicNotificationOptions): Promise<BackgroundRegistration>;
-  /** Register beacon scanning with iOS notification delivery on discovery. */
-  registerBeaconScanning(options: BeaconScanningOptions): Promise<BackgroundRegistration>;
-  /** List all active background sync registrations for the current origin. */
-  getRegistrations(): Promise<BackgroundRegistration[]>;
-  /** Cancel a registration by ID. */
-  unregister(registrationId: string): Promise<void>;
-  /** Update the notification template of an existing registration. */
-  update(registrationId: string, template: Partial<NotificationTemplate>): Promise<void>;
-  /** Release all resources held by the background sync manager. */
-  destroy(): void;
-  /** Alias for {@link requestBackgroundConnection}. */
-  connect(options: BackgroundConnectionOptions): Promise<BackgroundRegistration>;
-  /** Alias for {@link registerCharacteristicNotifications}. */
-  subscribe(options: CharacteristicNotificationOptions): Promise<BackgroundRegistration>;
-  /** Alias for {@link registerBeaconScanning}. */
-  scan(options: BeaconScanningOptions): Promise<BackgroundRegistration>;
-  /** Alias for {@link getRegistrations}. */
-  list(): Promise<BackgroundRegistration[]>;
-}
-
-/** Options for starting BLE peripheral advertising. */
-export interface BeacioPeripheralAdvertisingOptions {
-  /** Local name included in advertisement data. */
-  localName?: string;
-  /** Services to register before advertising begins. */
-  services?: BeacioPeripheralServiceDefinition[];
-  /** Service UUIDs to include in advertisement packets. */
-  serviceUUIDs?: BluetoothServiceUUID[];
-  /** Manufacturer-specific data included in advertisements. */
-  manufacturerData?: Array<{
-    /** Bluetooth SIG company identifier (e.g. 0x004C for Apple). */
-    companyIdentifier: number;
-    /** Raw manufacturer data payload. */
-    data: BufferSource;
-  }>;
-  /** Service-specific data included in advertisements. */
-  serviceData?: Array<{
-    /** Service UUID this data is associated with. */
-    service: BluetoothServiceUUID;
-    /** Raw service data payload. */
-    data: BufferSource;
-  }>;
-  /** Whether the peripheral accepts incoming connections. Defaults to true. */
-  connectable?: boolean;
-  /** Transmit power level in dBm included in advertisements. */
-  txPower?: number;
-}
-
-/** Incoming write request from a connected central device. */
-export interface BeacioPeripheralWriteRequest {
-  /** Platform device identifier of the central. */
-  deviceId?: string;
-  /** CoreBluetooth central UUID. */
-  centralUUID?: string;
-  /** Target service UUID. */
-  serviceUuid?: string;
-  /** Target characteristic UUID. */
-  characteristicUuid?: string;
-  /** Written value (type depends on platform encoding). */
-  value?: ArrayBuffer | DataView | number[];
-  /** Byte offset for prepared writes. */
-  offset?: number;
-  /** True if the central used write-without-response. */
-  withoutResponse?: boolean;
-}
-
-/** Connection state change event from a central device. */
-export interface BeacioPeripheralConnectionStateChange {
-  /** Platform device identifier of the central. */
-  deviceId?: string;
-  /** CoreBluetooth central UUID. */
-  centralUUID?: string;
-  /** Whether the central is now connected. */
-  connected?: boolean;
-  /** Total number of currently subscribed centrals across all characteristics. */
-  subscriberCount?: number;
-}
-
-/** Subscription (notify/indicate) state change from a central device. */
-export interface BeacioPeripheralSubscriptionChange {
-  /** Platform device identifier of the central. */
-  deviceId?: string;
-  /** CoreBluetooth central UUID. */
-  centralUUID?: string;
-  /** Service UUID of the subscribed characteristic. */
-  serviceUuid?: string;
-  /** Characteristic UUID the central subscribed to or unsubscribed from. */
-  characteristicUuid?: string;
-  /** Whether the central is now subscribed (true) or unsubscribed (false). */
-  subscribed?: boolean;
-  /** Total subscriber count for this characteristic after the change. */
-  subscriberCount?: number;
-}
-
-/** Options for sending a notification/indication to subscribed centrals. */
-export interface BeacioPeripheralSendOptions {
-  /** Service UUID containing the characteristic. */
-  serviceUuid: string;
-  /** Characteristic UUID to send the value update on. */
-  characteristicUuid: string;
-  /** Raw value to send as a notification/indication. */
-  value: BufferSource;
-}
-
-/**
- * GATT characteristic property for peripheral-mode services.
- * Determines which operations centrals can perform on the characteristic.
- */
-export type BeacioPeripheralCharacteristicProperty =
-  | 'read'
-  | 'write'
-  | 'writeWithoutResponse'
-  | 'notify'
-  | 'indicate';
-
-/** Definition of a characteristic within a peripheral-mode GATT service. */
-export interface BeacioPeripheralCharacteristicDefinition {
-  /** Characteristic UUID. Mutually exclusive with `uuid` (provide one). */
-  characteristicUuid?: BluetoothCharacteristicUUID;
-  /** Characteristic UUID (alias). Mutually exclusive with `characteristicUuid`. */
-  uuid?: BluetoothCharacteristicUUID;
-  /** Supported operations. Array form or object form (`{ read: true, notify: true }`). */
-  properties?: BeacioPeripheralCharacteristicProperty[] | Partial<Record<BeacioPeripheralCharacteristicProperty, boolean>>;
-  /** ATT permission set. Accepts synonyms: `'writeable'`/`'writable'` are equivalent to `'write'`. */
-  permissions?: Array<'read' | 'readable' | 'write' | 'writeable' | 'writable'>;
-  /** Initial static value for read requests before any writes occur. */
-  value?: BufferSource;
-}
-
-/** Definition of a GATT service to register in peripheral mode. */
-export interface BeacioPeripheralServiceDefinition {
-  /** Service UUID. Mutually exclusive with `uuid` (provide one). */
-  serviceUuid?: BluetoothServiceUUID;
-  /** Service UUID (alias). Mutually exclusive with `serviceUuid`. */
-  uuid?: BluetoothServiceUUID;
-  /** Whether this is a primary service. Defaults to true. */
-  isPrimary?: boolean;
-  /** Characteristics to include in this service. */
-  characteristics?: BeacioPeripheralCharacteristicDefinition[];
-}
-
-/** Snapshot of a registered peripheral characteristic at a point in time. */
-export interface BeacioPeripheralCharacteristicRecord {
-  /** Canonical service UUID this characteristic belongs to. */
-  serviceUuid: string;
-  /** Canonical characteristic UUID. */
-  characteristicUuid: string;
-  /** List of property names this characteristic supports. */
-  properties: string[];
-  /** Current characteristic value as raw bytes. */
-  value: Uint8Array;
-  /** Number of centrals currently subscribed to this characteristic. */
-  subscriberCount: number;
-  /** Number of notification updates queued but not yet delivered. */
-  pendingNotifications: number;
-}
-
-/** Snapshot of a registered peripheral service at a point in time. */
-export interface BeacioPeripheralServiceRecord {
-  /** Canonical service UUID. */
-  serviceUuid: string;
-  /** Whether this is a primary service. */
-  isPrimary: boolean;
-  /** Characteristics registered within this service. */
-  characteristics: BeacioPeripheralCharacteristicRecord[];
-}
-
-/** Result of sending a notification/indication to subscribed centrals. */
-export interface BeacioPeripheralSendResult {
-  /** Whether the update was accepted by the platform (passed initial validation). */
-  accepted: boolean;
-  /** Whether the value was immediately transmitted to at least one central. */
-  sent: boolean;
-  /** Whether the update was queued for later delivery (e.g. central's transmit window full). */
-  queued: boolean;
-  /** Number of pending (queued but undelivered) updates for this characteristic. */
-  pendingCount: number;
-  /** Number of centrals currently subscribed to this characteristic. */
-  subscriberCount: number;
-  /** Service UUID of the updated characteristic. */
-  serviceUuid: string;
-  /** Characteristic UUID that was updated. */
-  characteristicUuid: string;
-}
-
-/** Event type map for the peripheral `addEventListener` interface. */
-export interface BeacioPeripheralEventMap {
-  /** Fired when a connected central writes to a characteristic. */
-  writerequest: CustomEvent<BeacioPeripheralWriteRequest>;
-  /** Fired when a central subscribes to or unsubscribes from notifications. */
-  subscriptionchange: CustomEvent<BeacioPeripheralSubscriptionChange>;
-  /** Fired when a central connects or disconnects. */
-  connectionstatechange: CustomEvent<BeacioPeripheralConnectionStateChange>;
-  /** Fired when advertising state changes (started/stopped). */
-  advertisingstatechange: CustomEvent<{ advertising?: boolean; localName?: string | null; serviceUUIDs?: string[] }>;
-  /** Fired when a queued notification has been delivered and the characteristic is ready for more. */
-  notificationready: CustomEvent<BeacioPeripheralNotificationReady>;
-}
-
-/** Detail payload for the `notificationready` event. */
-export interface BeacioPeripheralNotificationReady {
-  /** Service UUID of the characteristic that became ready. */
-  serviceUuid?: string;
-  /** Characteristic UUID that is ready to accept more notifications. */
-  characteristicUuid?: string;
-  /** Number of remaining queued updates after this delivery. */
-  pendingCount?: number;
-}
-
-/**
- * Peripheral-mode API for acting as a BLE GATT server.
- * Access via `ble.peripheral`. Supports service registration, advertising, and notification delivery.
- * Falls back to a stub that throws `GATT_OPERATION_FAILED` on unsupported platforms.
- */
-export interface BeacioPeripheral {
-  /** Whether the peripheral is currently advertising. */
-  readonly advertising: boolean;
-  /** Start advertising with the given options. Registers any included services first. */
-  advertise(options: BeacioPeripheralAdvertisingOptions): Promise<void>;
-  /** Register a GATT service. Must be called before advertising if not included in advertise options. */
-  addService(service: BeacioPeripheralServiceDefinition): Promise<BeacioPeripheralServiceRecord>;
-  /** Stop advertising. Does not unregister services. */
-  stopAdvertising(): Promise<void>;
-  /** Send a notification/indication value update to all subscribed centrals. */
-  send(options: BeacioPeripheralSendOptions): Promise<BeacioPeripheralSendResult>;
-  /** Release all resources, stop advertising, and unregister services. */
-  destroy(): void;
-  /** Register an event listener. See {@link BeacioPeripheralEventMap} for event types. */
-  addEventListener(type: string, listener: EventListenerOrEventListenerObject | null, options?: boolean | AddEventListenerOptions): void;
-  /** Remove a previously registered event listener. */
-  removeEventListener(type: string, listener: EventListenerOrEventListenerObject | null, options?: boolean | EventListenerOptions): void;
-  /** Called when a central writes to a characteristic. */
-  onwriterequest: ((this: BeacioPeripheral, ev: Event) => void) | null;
-  /** Called when a central subscribes to or unsubscribes from notifications. */
-  onsubscriptionchange: ((this: BeacioPeripheral, ev: Event) => void) | null;
-  /** Called when a central connects or disconnects. */
-  onconnectionstatechange: ((this: BeacioPeripheral, ev: Event) => void) | null;
-  /** Called when advertising state changes. */
-  onadvertisingstatechange: ((this: BeacioPeripheral, ev: Event) => void) | null;
-  /** Called when a queued notification has been delivered and the characteristic is ready for more. */
-  onnotificationready: ((this: BeacioPeripheral, ev: Event) => void) | null;
-}
+export * from './background-sync-types';
+export * from './peripheral-types';
 
 /**
  * Filter criteria for BLE device discovery. Within a single filter, all specified
@@ -512,15 +64,15 @@ export interface BeacioPeripheral {
  */
 export interface BluetoothLEScanFilter {
   /** Service UUIDs the device must advertise. Accepts names, 4/8-hex, or full 128-bit UUIDs. */
-  services?: string[];
+  services?: Array<string>;
   /** Exact device name to match (case-sensitive). */
   name?: string;
   /** Match devices whose name starts with this prefix (case-sensitive). */
   namePrefix?: string;
   /** Filter by manufacturer-specific data. */
-  manufacturerData?: { companyIdentifier: number; dataPrefix?: BufferSource }[];
+  manufacturerData?: Array<{ companyIdentifier: number; dataPrefix?: BufferSource }>;
   /** Filter by service data. */
-  serviceData?: { service: string; dataPrefix?: BufferSource }[];
+  serviceData?: Array<{ service: string; dataPrefix?: BufferSource }>;
 }
 
 /**
@@ -540,13 +92,13 @@ export interface BluetoothLEScanFilter {
  */
 export interface RequestDeviceOptions {
   /** Device filters. OR-combined; within each filter, fields are AND-combined. */
-  filters?: BluetoothLEScanFilter[];
+  filters?: Array<BluetoothLEScanFilter>;
   /** Filters applied after `filters` to exclude specific devices from results. */
-  exclusionFilters?: BluetoothLEScanFilter[];
+  exclusionFilters?: Array<BluetoothLEScanFilter>;
   /** Additional service UUIDs the app needs access to post-connection (does NOT affect picker). */
-  optionalServices?: string[];
+  optionalServices?: Array<string>;
   /** Manufacturer data IDs to request access to post-connection. */
-  optionalManufacturerData?: number[];
+  optionalManufacturerData?: Array<number>;
   /** Accept any device without filtering. Cannot be combined with `filters`. */
   acceptAllDevices?: boolean;
 }
@@ -585,6 +137,8 @@ export interface QueueOverflowEvent {
  * @see {@link BeacioDevice.onCharacteristicOverflow}
  */
 export interface NativeOverflowEvent {
+  /** Lost values for this characteristic, including replacements. Missing means unknown. */
+  lostCount?: number;
   /** Number of notifications the native queue evicted in this overflow. */
   evictedCount?: number;
   /** Capacity of the native bounded queue that was exceeded. */
@@ -636,7 +190,7 @@ export interface AutoReconnectOptions {
 
 /**
  * Configuration for the transparent foreground auto-reconnect supervisor that
- * `@beacio/core/auto` layers over the polyfilled `navigator.bluetooth`.
+ * `@beacio/core/auto` layers over the polyfilled `navigator.bluetooth` (REQ-SDK-13).
  *
  * Unlike {@link AutoReconnectOptions}, this is read by the auto-install shim — NOT
  * by {@link ConnectOptions} — so raw-`navigator.bluetooth` consumers get foreground
@@ -734,11 +288,15 @@ export interface WriteOptions {
  * 3. `MTU - 3` (ATT header overhead)
  * 4. 20-byte conservative fallback
  *
+ * Steps 1-3 are capped at 512 bytes, the W3C Web Bluetooth §6.4 maximum
+ * attribute value length: no conforming transport accepts a longer write value.
+ *
  * @see {@link WriteFragmentedOptions} for chunked writes with per-chunk retry
  */
 export interface WriteLargeOptions extends WriteOptions {
   /**
-   * Explicit chunk size in bytes for segmented writes.
+   * Explicit chunk size in bytes for segmented writes. Must be a positive
+   * integer; a value above 512 (the attribute value cap) is capped to 512.
    * When omitted, SDK uses platform write limits when available.
    */
   chunkSize?: number;
@@ -768,7 +326,7 @@ export interface WriteLargeResult {
 export interface WriteFragmentedOptions extends WriteLargeOptions {
   /**
    * Optional MTU override. When provided, chunk size becomes `mtu - 3`
-   * unless `chunkSize` is set explicitly.
+   * (capped at 512) unless `chunkSize` is set explicitly.
    */
   mtu?: number;
   /** Retries per chunk before failing the whole write. Defaults to 0 (no retries). */
@@ -784,7 +342,7 @@ export interface WriteFragmentedResult extends WriteLargeResult {
 }
 
 /** Options for `device.writeAuto()`. Inherits all fragmentation and retry options. */
-export interface WriteAutoOptions extends WriteFragmentedOptions {}
+export type WriteAutoOptions = WriteFragmentedOptions
 
 /** Result of a `device.writeAuto()` operation. Indicates whether fragmentation was used. */
 export interface WriteAutoResult extends WriteFragmentedResult {

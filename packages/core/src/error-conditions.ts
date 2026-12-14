@@ -3,12 +3,12 @@
  * condition surfacing to a page as a NotFoundError DOMException, keyed by
  * conditionId, NOT by message: chooser-cancelled and activation-dismissed share
  * one frozen cancel sentence (both USER_CANCELLED), and a message-keyed map is
- * structurally incapable of recording that (GH #354).
- * S5 of docs/reviews/2026-08-12-error-classification-panel/S5-DESIGN.md
- * (revisions R1-R3 applied; R3 extended to the sanitize fixed-point).
+ * structurally incapable of recording that.
+ * Error Classification Panel: S5 Design (revisions R1-R3 applied; R3 extended to the
+ * sanitize fixed-point).
  *
  * LEAF: the only import is `import type` (erased), so the runtime closure is
- * this file alone — BeacioError/SUGGESTIONS/withRetry stay in ../errors.ts,
+ * this file alone — BeacioError/SUGGESTIONS/the retry loop stay in ../errors.ts,
  * unreachable. Rows ship inside the bundles that emit them (auto.mjs budget
  * 3,072 B gzip; browser-auto 19,456 B), so each row const is its own
  * tree-shaking unit and the CONDITIONS aggregate is for TESTS/TOOLING ONLY —
@@ -30,7 +30,7 @@
 import type { BeacioErrorCode } from './error-taxonomy';
 
 /**
- * GH #354 — the out-of-band discriminator between the three conditions that share
+ * the out-of-band discriminator between the three conditions that share
  * Chromium's byte-frozen chooser-cancellation sentence. `Symbol.for` so the
  * stringified page-bootstrap (page realm) and the npm SDK resolve the SAME symbol
  * (precedent: `Symbol.for('beacio.replayGrant')`). A hostile page CAN forge this
@@ -53,7 +53,7 @@ const CARRIED_CODES: ReadonlySet<BeacioErrorCode> = new Set<BeacioErrorCode>([
 
 /** Read a validated carried code off a (possibly hostile) carrier; undefined → text fallback. */
 export function carriedConditionCode(error: unknown): BeacioErrorCode | undefined {
-  if (typeof error !== 'object' || error === null) return undefined;
+  if (typeof error !== 'object' || error === null) {return undefined;}
   const value = (error as unknown as Record<symbol, unknown>)[CONDITION_CODE];
   return typeof value === 'string' && CARRIED_CODES.has(value as BeacioErrorCode)
     ? (value as BeacioErrorCode)
@@ -65,6 +65,7 @@ export type ConditionId =
   | 'chooser-cancelled'
   | 'activation-dismissed'
   | 'activation-enable-timed-out'
+  | 'activation-reload-required'
   | 'grant-wall'
   | 'cdn-dormant'
   | 'cdn-restore-pending'
@@ -133,6 +134,12 @@ export const ACTIVATION_DISMISSED = /*#__PURE__*/ defineCondition({
 export const ACTIVATION_ENABLE_TIMED_OUT = /*#__PURE__*/ defineCondition({
   id: 'activation-enable-timed-out', domName: 'NotFoundError', code: 'EXTENSION_NOT_ENABLED',
   message: 'Beacio activation timed out',
+});
+
+/** Late-document Enable can only request a bounded reload, never activate the current realm. */
+export const ACTIVATION_RELOAD_REQUIRED = /*#__PURE__*/ defineCondition({
+  id: 'activation-reload-required', domName: 'NotFoundError', code: 'EXTENSION_NOT_ENABLED',
+  message: 'Reload this page and try again.',
 });
 
 /** Grant wall: installed, origin never enabled (G1/LESCAN-01; Chromium maps the same condition onto NotFoundError, bluetooth_error.cc:161-163). */
@@ -216,6 +223,7 @@ export const CONDITIONS = /*#__PURE__*/ Object.freeze({
   'chooser-cancelled': CHOOSER_CANCELLED,
   'activation-dismissed': ACTIVATION_DISMISSED,
   'activation-enable-timed-out': ACTIVATION_ENABLE_TIMED_OUT,
+  'activation-reload-required': ACTIVATION_RELOAD_REQUIRED,
   'grant-wall': GRANT_WALL,
   'cdn-dormant': CDN_DORMANT,
   'cdn-restore-pending': CDN_RESTORE_PENDING,
@@ -243,7 +251,7 @@ export function beacioDomException<K extends ConditionId>(
   if (!row || typeof row.message !== 'string') {
     throw new TypeError('beacio: invalid error condition');
   }
-  const uuid = (params as readonly string[])[0];
+  const uuid = (params as ReadonlyArray<string>)[0];
   // Template rows REQUIRE a uuid (the factory is typed to enforce it, but an
   // un-typed caller of the published @beacio/core/testing surface can omit it).
   // Fail loud — never emit the literal `{uuid}` placeholder into a page-visible
@@ -254,7 +262,7 @@ export function beacioDomException<K extends ConditionId>(
   // R2: FUNCTION replacement — a string replacement would interpret $&, $', $`, $$ in the uuid.
   const message = uuid === undefined ? row.message : row.message.replace('{uuid}', () => uuid);
   const err = new DOMException(message, row.domName);
-  // GH #354: carry row.code out-of-band so a byte-frozen shared sentence still
+  // Carry row.code out-of-band so a byte-frozen shared sentence still
   // classifies truthfully (symbol-keyed → never collides with DOMException.code).
   Object.defineProperty(err, CONDITION_CODE, {
     value: row.code, writable: false, enumerable: false, configurable: true,
@@ -267,7 +275,7 @@ export type PageBootstrapConditionId = 'grant-wall' | 'activation-dismissed' | '
 
 /**
  * A payload row: message + code — the bootstrap mint hardcodes the DOM name (C4)
- * and attaches `code` under the out-of-band discriminator (GH #354), so the
+ * and attaches `code` under the out-of-band discriminator, so the
  * byte-frozen shared sentence still classifies truthfully in the page realm.
  */
 export interface PageConditionRow {
