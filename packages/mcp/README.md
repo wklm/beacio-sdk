@@ -21,7 +21,7 @@ The [quickstart](https://beacio.com/docs-md/quickstart.md) works on its own. For
 }
 ```
 
-The package supplies two binaries. Select `beacio-mcp` for MCP and `beacio` for local project commands. Use a supported Node.js LTS release. The minimum runtime for this package is Node.js 20.19.0. The initial package installation may download dependencies. The server runs locally, uses bundled examples and makes no network requests. Your agent runs on your side. It controls what you send to its model provider.
+The package supplies two binaries. Select `beacio-mcp` for MCP and `beacio` for local project commands. Use a supported Node.js LTS release. The minimum runtime for this package is Node.js 22.18.0. The initial package installation may download dependencies. The server runs locally, uses bundled examples and makes no network requests. Your agent runs on your side. It controls what you send to its model provider.
 
 Start with `beacio_install_plan` and `{}`. The response includes a standalone page, Safari setup, an overview of the extra features and documentation links. For a specific goal, set the optional `intent` field. For example, `{"intent":"peripheral"}` gives the phone the server role and skips the device chooser.
 
