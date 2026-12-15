@@ -3,7 +3,7 @@ import {
   connect, connected, leavePage, readLamp, startForegroundBlinking, switchOff,
   canProgram, startBackgroundBlinking, previousProgram, savedProgram, stopBackgroundBlinking,
   StorageUnavailable, UnverifiedConnection,
-} from './blink.js?v=2.2.4';
+} from './blink.js?v=2.2.4.1';
 
 const $ = (id) => document.getElementById(id);
 

@@ -181,6 +181,17 @@ function dormant(error) {
 
 const enable = 'In Safari, choose Page Menu → beacio → Enable Web Bluetooth.';
 
+// beacio refuses a background request with a NotSupportedError and its guidance to open beacio and
+// return within 10 minutes: after its sentence that the app is not running, or alone below iOS 26.
+// The page shows it as it is. The docs name the error only; the sentence is beacio's own. The same
+// guidance under another name (a relayed request whose reply timed out, which may have stored the
+// registration) keeps the hint and stays uncertain. The page takes beacio's refusal as a refusal:
+// its next listing, on return and before Start, still finds a connection it cannot identify.
+function needsTheApp(error) {
+  return error?.name === 'NotSupportedError' && typeof error.message === 'string' &&
+    error.message.includes('Background sync activation required.');
+}
+
 async function list(sync) {
   try { return await sync.getRegistrations(); }
   catch (error) {
@@ -286,6 +297,7 @@ export function startBackgroundBlinking(signal) {
       },
     }).catch(error => {
       if (dormant(error)) throw new Error(enable);
+      if (needsTheApp(error)) throw new Error(error.message);
       throw new UnverifiedConnection(error.message + ' ' + settings);
     });
     const record = { purpose: 'led-blink', id: registration.id, target: deviceId, createdAt: registration.createdAt };

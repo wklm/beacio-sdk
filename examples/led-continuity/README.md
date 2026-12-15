@@ -1,6 +1,6 @@
 # Blink an LED
 
-[Open the demo](https://wklm.github.io/beacio-sdk/?v=2.2.4) on an iPhone with [beacio](https://beacio.com),
+[Open the demo](https://wklm.github.io/beacio-sdk/?v=2.2.4.1) on an iPhone with [beacio](https://beacio.com),
 the Safari extension that brings Web Bluetooth to iOS.
 
 **Returning to the demo?** Close older tabs and check this site’s background settings in beacio for any previous program. Older versions could stop a different background connection. Open the link above and look for **Use one tab** under **Good to know** before starting.
@@ -14,9 +14,9 @@ Choose how to blink the LED.
 
 ## Step by step
 
-1. **Open the beacio app and leave it running.** You see the beacio app. Come back to Safari.
+1. **For Background continuity, open the beacio app first.** You see the beacio app. Come back to Safari and tap Start blinking within 10 minutes. Background continuity works from iOS 26. Foreground only works without the app.
 2. **Tap Connect and choose your LED** (or **EmulatedPeripheral**). The page listens and reads without sending commands.
-3. **Choose Foreground only or Background continuity.** Use a dedicated origin in one tab. Background continuity can keep writing for hours after you close Safari.
+3. **Choose Foreground only or Background continuity.** Use one tab. This site's pages, [tap to record](../tap-to-record) included, share one background connection. Background continuity can keep writing for hours after you close Safari.
 4. **Tap Start blinking** to approve the selected mode for this LED. In background mode, wait for the page to show step 5 before leaving. You can tap Stop while the request is pending.
 5. **Leave Safari or lock the phone.** Watch the LED. The foreground timer slows and can pause. Background continuity aims to change the LED every two seconds.
 6. **Come back to the page.** You see the lamp catch up. Coming back does not stop a background program.
@@ -50,7 +50,7 @@ A sketch, not a measurement: how soon Safari slows and pauses a hidden page vari
 
 ## How the code works
 
-[`index.html`](index.html) loads [`app.js`](app.js) and [`blink.js`](blink.js) directly. No build or library is required. Standard Web Bluetooth handles the chooser, GATT, reads, notifications and foreground writes. The beacio Safari extension provides `navigator.bluetooth` on iPhone and iPad. Background continuity also needs the companion app and a [website pass](https://beacio.com/docs#registered-websites).
+[`index.html`](index.html) loads [`app.js`](app.js) and [`blink.js`](blink.js) directly. No build or library is required. Standard Web Bluetooth handles the chooser, GATT, reads, notifications and foreground writes. The beacio Safari extension provides `navigator.bluetooth` on iPhone and iPad. Background continuity works from iOS 26. It also needs the companion app, opened in the 10 minutes before Start, and a [website pass](https://beacio.com/docs#registered-websites).
 
 - `connect()` calls `navigator.bluetooth.requestDevice()` directly from the tap. It attaches the listener before `startNotifications()`, handles an immediate value, and discards stale reads, listeners and timers on disconnect. Reconnecting gets fresh GATT objects.
 - `startForegroundBlinking()` writes alternating commands every two seconds, skipping a tick when another operation is pending. Stop clears the timer and waits for that operation.
@@ -61,7 +61,7 @@ The 2.2.4 CLI can report `unsupported_role` for `beacio check --intent backgroun
 
 ### How Stop identifies a program
 
-`getRegistrations()` omits device and program details. A connection can keep its ID when switching devices. Even the creation time can repeat. The demo checks the local record, type, ID, whole milliseconds and absence of a rule before removing a registration by ID. It verifies removal before clearing the matching local record. Listing and removal are separate calls. Other apps can change the connection in between, so keep to one app and tab on a dedicated origin.
+`getRegistrations()` omits device and program details. A connection can keep its ID when switching devices. Even the creation time can repeat. The demo checks the local record, type, ID, whole milliseconds and absence of a rule before removing a registration by ID. It verifies removal before clearing the matching local record. Listing and removal are separate calls. Other apps can change the connection in between, so keep to one tab: this site's pages share one background connection.
 
 ```mermaid
 flowchart TD

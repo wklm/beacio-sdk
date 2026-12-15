@@ -76,13 +76,13 @@ that arrived before it.
 ## LED example
 
 Blink a Bluetooth LED from a web page, and keep it blinking with the phone locked.
-[Open the demo](https://wklm.github.io/beacio-sdk/?v=2.2.4) on an iPhone with [beacio](https://beacio.com).
+[Open the demo](https://wklm.github.io/beacio-sdk/?v=2.2.4.1) on an iPhone with [beacio](https://beacio.com).
 
 Use the example's LED emulator or your own documented protocol. Check the service, characteristic and command bytes for that device. Start read-only. Confirm the selected device and actions once per connection session. Persistent programs need separate consent, a duration limit and a way to stop the registration after reload. Avoid running two timers for the same light. Never use a blinking demo to control a critical device.
 
-Use one tab on a dedicated origin. If you have an older tab open, close it and check this site’s background settings in beacio before starting again. Look for **Use one tab** under **Good to know** on the new page. After a reload, Stop removes only a background connection that matches the demo's saved lamp record. The LED keeps its last state. If the record is missing or the connection has changed, review the registrations in beacio before stopping anything.
+Use one tab: this site’s pages share one background connection. If you have an older tab open, close it and check this site’s background settings in beacio before starting again. Look for **Use one tab** under **Good to know** on the new page. After a reload, Stop removes only a background connection that matches the demo's saved lamp record. The LED keeps its last state. If the record is missing or the connection has changed, review the registrations in beacio before stopping anything.
 
-This uses background sync, an iOS extra that needs the beacio app and a website pass for the website that calls it. See https://beacio.com/docs#api-background-sync and https://beacio.com/docs#registered-websites.
+This uses background sync, an iOS extra that needs the beacio app and a website pass for the website that calls it. The demo's background connection works from iOS 26. See https://beacio.com/docs#api-background-sync and https://beacio.com/docs#registered-websites.
 
 A website’s 30 days start with the first request for its website pass. A private preview and a separate production origin have independent periods. Offer registration only for the exact stable production origin. Follow the [registration guide](https://beacio.com/docs#registered-websites) while intake is closed or uncertain. Send only after verifying intake is open and obtaining explicit operator approval. Email confirmation, proof of control and staff review precede activation.
 

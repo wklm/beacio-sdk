@@ -112,6 +112,41 @@ for (const action of ['Stop', 'return']) {
   });
 }
 
+// beacio refuses the request with a NotSupportedError and its activation guidance: after its
+// sentence that the app is not running, or alone below iOS 26. That says what to do, so the page
+// adds no hint to it. The same guidance as a NetworkError is a relayed request whose reply timed
+// out, which may have stored the registration: it keeps the hint. The texts are beacio's own.
+const GUIDANCE = 'Background sync activation required. Open beacio with Live Activities enabled, ' +
+  'then return to this website within 10 minutes. Background preparation requires iOS 26 or later.';
+const refusals = [
+  { why: 'its app is not running', name: 'NotSupportedError', hint: false,
+    message: 'Background sync registration requires the Beacio app to be running in the background. ' + GUIDANCE },
+  { why: 'the phone runs below iOS 26', name: 'NotSupportedError', hint: false, message: GUIDANCE },
+  { why: 'a relayed request timed out', name: 'NetworkError', hint: true, message: GUIDANCE },
+  { why: 'another NotSupportedError', name: 'NotSupportedError', hint: true, message: 'Not supported here.' },
+  { why: 'an InvalidStateError', name: 'InvalidStateError', hint: true, message: 'Try again later.' },
+];
+for (const { why, name, message: text, hint } of refusals) {
+  test('a refused background request when ' + why + (hint ? ' keeps' : ' drops') + ' the settings hint', async ({ page }) => {
+    await connect(page);
+    await page.evaluate(([refusedAs, said]) => {
+      window.__ble.backgroundSync.requestBackgroundConnection = async () => { throw new DOMException(said, refusedAs); };
+    }, [name, text]);
+    await page.locator('#bg-input').check();
+    await click(page);
+    await expect(page.locator('#go')).toHaveText('Start blinking');
+    if (hint) await expect(message(page)).toHaveText(text + ' Check this site’s background settings in beacio.');
+    else await expect(message(page)).toHaveText(text);
+    // Back from beacio, with this visit's listing still pending: only an uncertain refusal warns.
+    await page.evaluate(() => sessionStorage.setItem('holdListings', '1'));
+    await refresh(page);
+    await page.waitForFunction(() => window.__ble.lookups.length === 1);
+    if (hint) await expect(message(page)).toContainText('background settings in beacio');
+    else await expect(message(page)).toBeEmpty();
+    expect(await order(page)).toEqual([]);
+  });
+}
+
 test('a missing record alone never authorizes removal', async ({ page }) => {
   await register(page);
   await page.evaluate(() => localStorage.removeItem(localStorage.key(0)));

@@ -53,8 +53,10 @@ test('guides each step, blinks in both modes and stops cleanly', async ({ page }
     // Each step says what you see; step 5, with the page hidden, says to watch the LED itself.
     await expect(page.locator('#steps .see')).toHaveText([
       /^You see /, /^You see /, /^You see /, /^You see /, /^Watch the LED\. /, /^You see /, /^You see /]);
-    await expect(steps).toHaveText([/^1Open the beacio app/, /^2Tap Connect/]);
+    await expect(steps).toHaveText([/^1For Background continuity, open the beacio app first\./, /^2Tap Connect/]);
     await expect(card).toContainText('Tap Connect');
+    // Only Background continuity needs beacio's app, opened shortly before Start, and iOS 26.
+    await expect(card).toContainText('tap Start blinking within 10 minutes. Background continuity works from iOS 26.');
     await expect(page.getByRole('img', { name: /^Who does what: this page/ })).toBeVisible();
     await expect(page.getByRole('img', { name: /^Timeline: while the page is visible, the page and the beacio program blink alike/ })).toBeVisible();
     await expect(page.getByRole('listitem').filter({ hasText: 'not an iOS limit' })).toBeVisible();
@@ -76,7 +78,7 @@ test('guides each step, blinks in both modes and stops cleanly', async ({ page }
     await hideAndReturn();
     await expect(lamp).toHaveAccessibleName('LED not connected');
     await expect(button).toHaveText('Connect');
-    await expect(steps).toHaveText([/^1Open the beacio app/, /^2Tap Connect/]);
+    await expect(steps).toHaveText([/^1For Background continuity, open the beacio app first\./, /^2Tap Connect/]);
     expect(pageErrors).toEqual([]);
   });
 
@@ -195,7 +197,7 @@ test('guides each step, blinks in both modes and stops cleanly', async ({ page }
     await page.reload();
     await button.click();
     await expect(page.getByRole('link', { name: 'Set up beacio' })).toBeVisible();
-    await expect(steps).toHaveText([/^1Open the beacio app/]);
+    await expect(steps).toHaveText([/^1For Background continuity, open the beacio app first\./]);
     await expect(message).toBeEmpty();
     expect(pageErrors).toEqual([]);
   });
@@ -203,7 +205,7 @@ test('guides each step, blinks in both modes and stops cleanly', async ({ page }
 
 // Playwright routing turns off the HTTP cache. Use a loopback server and keep one
 // browser context across the deployment, just like revisiting the GitHub Pages site.
-const revision = '2.2.4';
+const revision = '2.2.4.1';
 for (const entry of ['index.html', '?v=' + revision]) {
   test('a cached previous demo cannot supply either module to the new Stop controls at ' + entry, async ({ page }) => {
     const root = '/beacio-sdk/';
