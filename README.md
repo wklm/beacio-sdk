@@ -154,7 +154,7 @@ function bindTestRule(session, offer, output) {
 }
 ```
 
-On `SecurityError`, recheck the device and both handles and wait for a fresh Offer tap. Never retry automatically. An approved rule can be inactive and a declined replacement can leave an older rule running. Test the actual effect. The two-write and 30-second limits apply per run. A later match can start another run under the same approval.
+On `SecurityError`, recheck the device and both handles and wait for a fresh Offer tap. Never retry automatically. A rule needs the device to itself: an offer for a device where another website's rule or program is registered rejects with `InvalidStateError`. An approved rule can be inactive and a declined replacement can leave an older rule running. Test the actual effect. The two-write and 30-second limits apply per run. A later match can start another run under the same approval.
 
 All tabs on an origin share one background connection. Store the ID, `createdAt`, target and approved purpose locally. A replacement can reuse the ID. Recheck `getRegistrations()` immediately before Stop. Match type, ID, timestamp and rule against the approved session. The list omits the device and program details. If another tab might have changed it or ownership is uncertain, use background settings in beacio. Otherwise call `session.registration.unregister()` and verify removal.
 

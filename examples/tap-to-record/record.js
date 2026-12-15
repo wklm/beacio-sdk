@@ -39,6 +39,7 @@
   let board = null; // the board's microphone: true on, false off, null not known yet
   let rule = null; // the rule's status ({ state, active }), when this site has one
   let ruleFrom = '';
+  let refused = null; // beacio's refusal of the last offer ({ name, message }), until the next offer or a rule's state
   let taps = 0;
   let pendingTap = null; // the last tap, until the board's state shows whether it changed
   let lastDelivery = 0; // performance.now() when the page last handled a notification
@@ -135,41 +136,53 @@
     if (typeof sync?.requestBackgroundConnection !== 'function') return;
     // The rule writes its values in turn, from the first ("start"): have the board not recording when it begins.
     if (board) send(STOP).catch(() => {});
+    refused = null;
+    const init = {
+      deviceId: device.id,
+      rule: {
+        // Which notification is a tap.
+        when: { characteristic: notify, dataPrefix: Device.tapFilter.dataPrefix, mask: Device.tapFilter.mask },
+        // What beacio's app writes for it: the next of these values per tap, starting with the first.
+        send: { characteristic: write, values: [START, STOP] },
+        // What beacio's app writes first, in order, each time it connects to the board: the board forgets the
+        // tap reports at every disconnect.
+        setup: [
+          { characteristic: write, value: Device.writes.tapOn() },
+          { characteristic: write, value: Device.writes.coding(chosen) },
+        ],
+        name: 'Tap to record',
+      },
+    };
+    let registration;
     try {
-      const registration = await sync.requestBackgroundConnection({
-        deviceId: device.id,
-        rule: {
-          // Which notification is a tap.
-          when: { characteristic: notify, dataPrefix: Device.tapFilter.dataPrefix, mask: Device.tapFilter.mask },
-          // What beacio's app writes for it: the next of these values per tap, starting with the first.
-          send: { characteristic: write, values: [START, STOP] },
-          // What beacio's app writes first, in order, each time it connects to the board: the board forgets the
-          // tap reports at every disconnect.
-          setup: [
-            { characteristic: write, value: Device.writes.tapOn() },
-            { characteristic: write, value: Device.writes.coding(chosen) },
-          ],
-          name: 'Tap to record',
-        },
-      });
-      localStorage.setItem('voice-registration', `${registration.id} ${registration.createdAt}`);
-      follow(registration.rule, 'offered by this page');
-      log('rule offered: answer "Add a Rule?" in beacio');
+      registration = await sync.requestBackgroundConnection(init);
     } catch (error) {
       // SecurityError: the tap on the button was too long ago. Never offer again by itself: wait for the next tap.
       if (error.name === 'SecurityError') log('the offer needs a fresh tap: tap the button again');
-      else log(`the rule was not offered: ${error.name} ${error.message}`);
+      else {
+        // beacio refused the offer, for example InvalidStateError when another website's rule or program is
+        // registered for this board: the rule's line shows beacio's answer.
+        refused = { name: error.name, message: String(error.message) };
+        log(`the rule was not offered: ${error.name} ${error.message}`);
+      }
+      paint();
+      return;
     }
+    localStorage.setItem('voice-registration', `${registration.id} ${registration.createdAt}`);
+    follow(registration.rule, 'offered by this page');
+    log('rule offered: answer "Add a Rule?" in beacio');
     paint();
   }
 
   // The person answers in beacio. `state` is the answer (prompt, granted, denied); `active` says whether beacio's
-  // app runs the rule right now.
+  // app runs the rule right now. A rule's state replaces a refusal on the rule's line.
   function follow(status, from) {
     if (!status) return;
     rule = status;
     ruleFrom = from;
+    refused = null;
     status.addEventListener('change', () => {
+      refused = null;
       log(`rule ${status.state}, ${status.active ? 'active' : 'not active'}`);
       paint();
     });
@@ -276,6 +289,7 @@
     get board() { return board; },
     get rule() { return rule; },
     get ruleFrom() { return ruleFrom; },
+    get refused() { return refused; },
     get chosen() { return chosen; },
     set chosen(c) { chosen = c; },
   };

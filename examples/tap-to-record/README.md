@@ -53,6 +53,9 @@ active rule, they are too old to act on. Without the rule, the page answers taps
   fires a `beacio:overflow` event, and the page marks that stretch "beacio reported values it could not keep".
 - One background connection per site: this page and the [LED example](../led-continuity), which share the Pages
   address, cannot both hold one for the same person at once.
+- A rule needs the board to itself: this page and another website's page cannot both hold one for the same board.
+  While another website's is registered, the offer rejects with `InvalidStateError`, and the page's rule line shows
+  beacio's answer.
 - At 16 kHz, 6 % of samples are cut on the link and filled in.
 - The board's audio messages carry no sequence number: audio lost on the way is put back as silence, from the
   arrival times.

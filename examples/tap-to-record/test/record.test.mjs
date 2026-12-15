@@ -1,6 +1,6 @@
 // record.js against a made-up board, a made-up navigator.bluetooth and a made-up beacio background API: the writes
 // the page makes, the rule it asks for, and when it answers a tap itself. Node's module loader runs the script, as
-// a page would, against these stand-ins for the page's globals; app.js is not loaded.
+// a page would, against these stand-ins for the page's globals. The tests of the rule's line load app.js too.
 // No packages to install: `node --test` from the example's folder (Node 22 or later).
 import { createRequire } from 'node:module';
 import test from 'node:test';
@@ -10,6 +10,7 @@ const require = createRequire(import.meta.url);
 const Device = require('../device.js');
 const Decoder = require('../voice-decoder.js');
 const RECORD = require.resolve('../record.js');
+const APP = require.resolve('../app.js');
 
 const hex = (bytes) => Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
 const bytes = (text) => Uint8Array.from(text.match(/../g), (h) => Number.parseInt(h, 16));
@@ -41,10 +42,12 @@ class Target {
 
 const set = (name, value) => Object.defineProperty(globalThis, name, { value, configurable: true, writable: true });
 
-// One page load. `registrations` is what getRegistrations() lists; `sync: false` is a browser without beacio's rules.
-function load({ registrations = [], sync = true } = {}) {
+// One page load. `registrations` is what getRegistrations() lists; `sync: false` is a browser without beacio's rules;
+// `app: true` loads app.js after record.js. An error put in `refusals` is how beacio answers the next offer.
+function load({ registrations = [], sync = true, app = false } = {}) {
   const writes = [];
   const offers = [];
+  const refusals = [];
   const requested = [];
   const notify = Object.assign(new Target(), { startNotifications: async () => {} });
   const write = {
@@ -75,6 +78,7 @@ function load({ registrations = [], sync = true } = {}) {
   const backgroundSync = {
     async requestBackgroundConnection(init) {
       offers.push(init);
+      if (refusals.length) throw refusals.shift();
       return { id: 'reg-1', createdAt: 1, rule };
     },
     async getRegistrations() {
@@ -85,17 +89,22 @@ function load({ registrations = [], sync = true } = {}) {
   const page = Object.assign(new Target(), {
     visibilityState: 'visible',
     getElementById(id) {
-      if (!elements.has(id)) elements.set(id, { id, textContent: '', disabled: false });
+      if (!elements.has(id)) elements.set(id, Object.assign(new Target(), { id, textContent: '', disabled: false }));
       return elements.get(id);
     },
   });
-  const window = { VoiceDevice: Device, VoiceDecoder: Decoder, beacioIOS: sync ? { backgroundSync } : undefined };
+  const window = Object.assign(new Target(), {
+    VoiceDevice: Device,
+    VoiceDecoder: Decoder,
+    beacioIOS: sync ? { backgroundSync } : undefined,
+  });
   const storage = new Map();
   const ticks = [];
   const realInterval = globalThis.setInterval;
   set('window', window);
   set('document', page);
   set('localStorage', { getItem: (k) => storage.get(k) ?? null, setItem: (k, v) => storage.set(k, String(v)) });
+  set('indexedDB', { open: () => ({}) }); // app.js's store: never opens, so nothing is kept from before
   set('navigator', {
     bluetooth: {
       async requestDevice(options) {
@@ -108,12 +117,20 @@ function load({ registrations = [], sync = true } = {}) {
   try {
     delete require.cache[RECORD];
     require(RECORD);
+    if (app) {
+      delete require.cache[APP];
+      require(APP);
+    }
   } finally {
     globalThis.setInterval = realInterval;
   }
   const link = window.TapToRecord;
   const paints = [];
-  link.page.paint = () => paints.push(link.board);
+  const drawn = link.page.paint;
+  link.page.paint = () => {
+    paints.push(link.board);
+    drawn();
+  };
   // A notification from the board, received by beacio `age` ms ago.
   const note = (text, age = 0) => {
     const value = bytes(text);
@@ -126,7 +143,10 @@ function load({ registrations = [], sync = true } = {}) {
     await link.connect();
     await settle();
   };
-  return { link, device, notify, write, rule, writes, offers, requested, note, connect, paints, elements, storage };
+  // What the page shows as the rule's line, and its log.
+  const ruleLine = () => elements.get('rule').textContent;
+  const logged = () => elements.get('log').textContent;
+  return { link, device, notify, write, rule, writes, offers, refusals, requested, note, connect, paints, elements, storage, ruleLine, logged };
 }
 
 test('Connect: the chooser asks for the board\'s service, then the set-up writes and the questions', async () => {
@@ -268,4 +288,78 @@ test('in a browser without beacio\'s rules, nothing is offered and the page answ
   p.note(TAP);
   await settle();
   assert.deepEqual(p.writes, [START]);
+});
+
+// What beacio rejects the offer with when another website's rule or program is registered for the board.
+const ANOTHER_SITE = "rule: another site's background work runs on this device";
+const refusal = (message, name) => new DOMException(message, name);
+
+test('an offer beacio refuses with InvalidStateError: the rule\'s line gives beacio\'s answer and what to do', async () => {
+  const p = load({ app: true });
+  await p.connect();
+  assert.equal(p.ruleLine(), 'Rule: not offered yet. This page answers the taps while it is open.');
+  p.refusals.push(refusal(ANOTHER_SITE, 'InvalidStateError'));
+  await p.link.offerRule();
+  assert.equal(
+    p.ruleLine(),
+    'Rule: not added. beacio answered: "another site\'s background work runs on this device". If another website has a rule for this board, remove it in beacio\'s Settings, then tap the button again.',
+  );
+  assert.match(p.logged(), /the rule was not offered: InvalidStateError rule: another site's background work runs on this device\n/);
+  assert.equal(p.link.rule, null);
+});
+
+test('an offer refused for another reason: the rule\'s line gives beacio\'s answer only', async () => {
+  const p = load({ app: true });
+  await p.connect();
+  p.refusals.push(refusal('rule: a made-up refusal', 'NotSupportedError'));
+  await p.link.offerRule();
+  assert.equal(p.ruleLine(), 'Rule: not added. beacio answered: "a made-up refusal".');
+  p.refusals.push(refusal('a made-up refusal, with no label', 'NotSupportedError'));
+  await p.link.offerRule();
+  assert.equal(p.ruleLine(), 'Rule: not added. beacio answered: "a made-up refusal, with no label".');
+});
+
+test('SecurityError (the tap was too long ago) leaves the rule\'s line as it was, and ends an earlier refusal', async () => {
+  const p = load({ app: true });
+  await p.connect();
+  p.refusals.push(refusal('a made-up stale tap', 'SecurityError'));
+  await p.link.offerRule();
+  assert.equal(p.ruleLine(), 'Rule: not offered yet. This page answers the taps while it is open.');
+  assert.match(p.logged(), /the offer needs a fresh tap: tap the button again\n/);
+  p.refusals.push(refusal(ANOTHER_SITE, 'InvalidStateError'), refusal('a made-up stale tap', 'SecurityError'));
+  await p.link.offerRule();
+  assert.match(p.ruleLine(), /^Rule: not added\./);
+  await p.link.offerRule();
+  assert.equal(p.ruleLine(), 'Rule: not offered yet. This page answers the taps while it is open.');
+  assert.equal(p.link.refused, null);
+});
+
+test('a later offer that beacio accepts ends the refusal', async () => {
+  const p = load({ app: true });
+  await p.connect();
+  p.refusals.push(refusal(ANOTHER_SITE, 'InvalidStateError'));
+  await p.link.offerRule();
+  assert.match(p.ruleLine(), /^Rule: not added\./);
+  await p.link.offerRule();
+  assert.equal(p.ruleLine(), 'Rule: waiting for your answer in beacio ("Add a Rule?").');
+  assert.equal(p.link.refused, null);
+});
+
+test('a rule\'s state that arrives after a refusal replaces it on the rule\'s line', async () => {
+  const rule = Object.assign(new Target(), { state: 'prompt', active: false });
+  const p = load({ app: true, registrations: [{ id: 'reg-0', createdAt: 0, type: 'connection', rule }] });
+  await settle();
+  await p.connect();
+  assert.equal(p.ruleLine(), 'Rule: waiting for your answer in beacio ("Add a Rule?").');
+  p.refusals.push(refusal(ANOTHER_SITE, 'InvalidStateError'));
+  await p.link.offerRule();
+  assert.match(p.ruleLine(), /^Rule: not added\./);
+  rule.state = 'granted';
+  rule.active = true;
+  rule.fire('change');
+  assert.equal(
+    p.ruleLine(),
+    'Rule: active (offered earlier on this site, maybe by another page). beacio answers the taps, also with Safari closed and your iPhone locked.',
+  );
+  assert.equal(p.link.refused, null);
 });

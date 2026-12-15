@@ -107,9 +107,19 @@
   // What the page shows
   // -------------------------------------------------------------------------------------------------------------
 
+  // beacio refused the offer: its own answer, without a leading "rule: " label. What to do next is said only for
+  // InvalidStateError, chosen by the error's name.
+  function refusedLine({ name, message }) {
+    const label = 'rule: ';
+    const line = `Rule: not added. beacio answered: "${message.startsWith(label) ? message.slice(label.length) : message}".`;
+    if (name !== 'InvalidStateError') return line;
+    return `${line} If another website has a rule for this board, remove it in beacio's Settings, then tap the button again.`;
+  }
+
   function ruleLine() {
     const rule = link.rule;
     if (typeof ruleApi()?.requestBackgroundConnection !== 'function') return "beacio's rules are not available in this browser. This page answers the taps while it is open.";
+    if (link.refused) return refusedLine(link.refused);
     if (!rule) return 'Rule: not offered yet. This page answers the taps while it is open.';
     if (rule.active) return `Rule: active (${link.ruleFrom}). beacio answers the taps, also with Safari closed and your iPhone locked.`;
     if (rule.state === 'prompt') return 'Rule: waiting for your answer in beacio ("Add a Rule?").';
