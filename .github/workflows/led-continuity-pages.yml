@@ -50,21 +50,19 @@ jobs:
       - run: npx playwright install --with-deps chromium
       - run: npx playwright test
 
-  deploy:
+  # The site is uploaded here and deployed by the next job, the layout the deploy-pages README recommends.
+  # deploy-pages looks the artifact up once, and the list it reads can trail an upload: with both steps
+  # in one job the lookup came under a second after the upload and at times found nothing ("Found 0
+  # artifact(s)", actions/deploy-pages#451), and running that job again uploaded a second artifact,
+  # which fails as well (actions/deploy-pages#338). Now the lookup comes a job start later: seconds
+  # that, by the reports in #451, are usually but not always enough. If deploy still finds nothing,
+  # "Re-run failed jobs" runs deploy alone on the same upload (kept for one day). "Re-run all jobs"
+  # uploads again and fails.
+  package:
     if: github.event_name != 'pull_request'
     needs: test
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    concurrency:
-      group: github-pages
-      cancel-in-progress: false
-    permissions:
-      contents: read
-      pages: write
-      id-token: write
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -72,9 +70,25 @@ jobs:
       # Publish only the pages: no README, test, emulator or lockfiles. Tap to record is served at /tap-to-record/.
       - run: mkdir _site && cp examples/led-continuity/index.html examples/led-continuity/app.js examples/led-continuity/blink.js _site/
       - run: mkdir _site/tap-to-record && cp examples/tap-to-record/index.html examples/tap-to-record/device.js examples/tap-to-record/voice-decoder.js examples/tap-to-record/record.js examples/tap-to-record/app.js _site/tap-to-record/
-      - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           path: _site
+
+  deploy:
+    if: github.event_name != 'pull_request'
+    needs: package
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: github-pages
+      cancel-in-progress: false
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
       - id: deployment
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
