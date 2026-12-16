@@ -11,6 +11,9 @@ const SERVICE = '0000fff0-0000-1000-8000-00805f9b34fb';
 const TICK_MS = 2000; // blink.js: one command every 2 s, in both modes
 const expect = baseExpect.configure({ timeout: 4 * TICK_MS + 7000 }); // room for a skipped tick or two
 
+// Full Chromium (new headless) fetches page icons, unlike chromium-headless-shell.
+test.use({ channel: 'chromium' });
+
 test('guides each step, blinks in both modes and stops cleanly', async ({ page }) => {
   test.setTimeout(120_000); // real time: each write takes 2.1 s and the page ticks every 2 s
   const served = await serveDemo(page);
@@ -266,3 +269,48 @@ for (const entry of ['index.html', '?v=' + revision]) {
     }
   });
 }
+
+test('loads cleanly over HTTP without a missing favicon request or console errors', async ({ page }) => {
+  const root = '/beacio-sdk/';
+  const files = new Map();
+  for (const name of ['index.html', 'app.js', 'blink.js']) {
+    files.set(name, await readFile(here('../' + name)));
+  }
+  const served = [];
+  const missing = [];
+  const server = createServer((request, response) => {
+    const url = new URL(request.url, 'http://127.0.0.1');
+    const name = url.pathname.slice(root.length) || 'index.html';
+    if (!url.pathname.startsWith(root) || !files.has(name)) {
+      missing.push(url.pathname);
+      return response.writeHead(404).end();
+    }
+    served.push(name);
+    response.writeHead(200, { 'Content-Type': name.endsWith('.js') ? 'text/javascript' : 'text/html' });
+    response.end(files.get(name));
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  try {
+    const consoleErrors = [];
+    const pageErrors = [];
+    const errorResponses = [];
+    page.on('console', msg => { if (msg.type() === 'error') consoleErrors.push(msg.text()); });
+    page.on('pageerror', error => pageErrors.push(error.message));
+    page.on('response', response => {
+      if (response.status() >= 400) errorResponses.push(`${response.status()} ${new URL(response.url()).pathname}`);
+    });
+    const demo = 'http://127.0.0.1:' + server.address().port + root;
+    await page.goto(demo, { waitUntil: 'networkidle' });
+    await expect(page.getByRole('heading', { name: 'Blink an LED' })).toBeVisible();
+    expect([...new Set(served)].sort()).toEqual(['app.js', 'blink.js', 'index.html']);
+    expect({ missing, errorResponses, consoleErrors, pageErrors }).toEqual({
+      missing: [],
+      errorResponses: [],
+      consoleErrors: [],
+      pageErrors: [],
+    });
+  } finally {
+    await new Promise(resolve => server.close(resolve));
+  }
+});
